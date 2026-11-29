@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 72">
+  <rect x="4" y="4" width="64" height="64" rx="14" fill="#0B1F33"/>
+  <path d="M36 13 55.9 24.5v23L36 59 16.1 47.5v-23Z" fill="none" stroke="#14B8A6" stroke-width="3"/>
+  <path d="M26 34a10 10 0 0 1 17.3-6.8" fill="none" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M45.5 22.5v6.5h-6.5" fill="none" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M46 38a10 10 0 0 1-17.3 6.8" fill="none" stroke="#14B8A6" stroke-width="3.5" stroke-linecap="round"/>
+  <path d="M26.5 49.5V43h6.5" fill="none" stroke="#14B8A6" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="84" y="44" font-family="Segoe UI, Arial, sans-serif" font-size="34" font-weight="700" fill="#0B1F33">Core<tspan fill="#0F766E">Sync</tspan></text>
+  <text x="85" y="62" font-family="Segoe UI, Arial, sans-serif" font-size="11.5" fill="#64748B">Administración remota verificable</text>
+</svg>

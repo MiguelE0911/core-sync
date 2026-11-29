@@ -1,12 +1,28 @@
-# CoreSync
+<img src="resources/logo.svg" alt="CoreSync" width="320">
 
-Aplicación de escritorio para monitorear y administrar de forma remota el mini PC **BOSGAME** (Windows) por red local, con evidencias verificables de cada operación.
+**Administración remota verificable para el laboratorio.** Aplicación de escritorio para monitorear y administrar de forma remota el mini PC **BOSGAME** (Windows) por red local, con evidencias verificables de cada operación. Versión 1.0.0 · Autor: Miguel Aparicio.
+
+![Panel principal](docs/capturas/01_panel.png)
 
 - Cliente: Python 3.11 + PySide6, en Windows 10/11.
 - Mecanismo remoto: OpenSSH Server de Windows, con PowerShell para los comandos (`-EncodedCommand`) y SFTP para las transferencias.
 - Configuración en `%APPDATA%\CoreSync\config.json`. La contraseña se guarda solo en el Administrador de credenciales de Windows.
 
-El plan completo está en [`docs/PLAN.md`](docs/PLAN.md).
+## Documentación
+| Documento | Contenido |
+|---|---|
+| [Manual](docs/MANUAL.md) | Requisitos, instalación, conexión, funciones, capturas y solución de problemas |
+| [Ficha del producto](docs/FICHA_PRODUCTO.md) | Público objetivo, beneficios y limitaciones reales |
+| [Matriz de las 25 acciones](docs/MATRIZ_25_ACCIONES.md) | Precondición, entrada, resultado esperado/obtenido, evidencia, estado y casos de aceptación |
+| [Licencias de terceros](docs/LICENCIAS_TERCEROS.md) | Componentes, versiones y licencias |
+| [Uso de IA](docs/USO_IA.md) | Plantilla del registro exigido por el enunciado |
+| [Plan](docs/PLAN.md) | Arquitectura y mapeo de las 25 acciones |
+
+## Ejecutable para Windows
+```powershell
+.venv\Scripts\python tools\build.py
+```
+Ejecuta las pruebas, genera el icono, empaqueta con PyInstaller en un solo archivo, autoprueba el ejecutable empaquetado y deja `dist\CoreSync-1.0.0-win64.exe` junto con su `.sha256`. `tools\capturas.py` regenera las capturas ilustrativas del manual.
 
 ## Ejecutar en desarrollo
 ```powershell
@@ -52,4 +68,4 @@ Las evidencias quedan en `Evidencias` de la carpeta personal (en BOSGAME y en lo
 - [x] Fase 3: red, servicios y puerto de práctica (10–15)
 - [x] Fase 4: archivos, respaldos y ruta revelada (16–23, 25)
 - [x] Fase 5: historial sincronizado e informe (24)
-- [ ] Fase 6: identidad final, ejecutable y documentación
+- [x] Fase 6: identidad final, ejecutable y documentación

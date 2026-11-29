@@ -15,6 +15,7 @@ from app.session import Session
 from core.result import OpResult
 from core.units import gib, pct
 from ops import monitor
+from ui.about_page import AboutPage
 from ui.connection_page import ConnectionPage
 from ui.files_page import FilesPage
 from ui.history_page import HistoryPage
@@ -163,26 +164,6 @@ class DashboardPage(QWidget):
         self.recent.resizeColumnsToContents()
 
 
-class AboutPage(QWidget):
-    def __init__(self):
-        super().__init__()
-        logo = QLabel(); logo.setPixmap(app_icon().pixmap(QSize(96, 96)))
-        name = QLabel(f"{APP_NAME} {APP_VERSION}"); name.setObjectName("title")
-        text = QLabel(
-            "<p><b>Propósito:</b> monitorear, administrar y mantener de forma remota el mini PC BOSGAME "
-            "por la red local, dejando evidencias verificables de cada operación.</p>"
-            "<p><b>Compatibilidad:</b> cliente Windows 10/11 (64 bits). Equipo remoto: Windows con OpenSSH Server.</p>"
-            "<p><b>Mecanismo remoto:</b> SSH + PowerShell para comandos, SFTP para transferencias.</p>"
-            "<p><b>Créditos y licencias de terceros:</b><br>"
-            "Qt for Python / PySide6 — LGPL v3<br>paramiko — LGPL v2.1<br>keyring — MIT<br>pydantic — MIT</p>"
-        )
-        text.setWordWrap(True)
-        text.setTextFormat(Qt.TextFormat.RichText)
-        lay = QVBoxLayout(self)
-        head = QHBoxLayout(); head.addWidget(logo); head.addWidget(name, 1)
-        lay.addLayout(head); lay.addWidget(text); lay.addStretch()
-
-
 class MainWindow(QMainWindow):
     def __init__(self, session: Session):
         super().__init__()
@@ -192,21 +173,22 @@ class MainWindow(QMainWindow):
         self.resize(1180, 780)
 
         self.header = Header(session)
-        self.nav = QListWidget(); self.nav.setObjectName("nav"); self.nav.setFixedWidth(230)
+        self.nav = QListWidget(); self.nav.setObjectName("nav")
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.nav.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.stack = QStackedWidget()
+        self.nav.setIconSize(QSize(20, 20))
         pages = [
-            ("Panel principal", DashboardPage(session)),
-            ("Conexión y estudiante", ConnectionPage(session)),
-            ("Monitoreo", MonitorPage(session)),
-            ("Red y servicios", NetworkPage(session)),
-            ("Archivos y mantenimiento", FilesPage(session)),
-            ("Historial e informes", HistoryPage(session)),
-            ("Acerca de", AboutPage()),
+            ("Panel principal", "panel", DashboardPage(session)),
+            ("Conexión y estudiante", "conexion", ConnectionPage(session)),
+            ("Monitoreo", "monitoreo", MonitorPage(session)),
+            ("Red y servicios", "red", NetworkPage(session)),
+            ("Archivos y mantenimiento", "archivos", FilesPage(session)),
+            ("Historial e informes", "historial", HistoryPage(session)),
+            ("Acerca de", "acerca", AboutPage()),
         ]
-        for title, page in pages:
-            self.nav.addItem(QListWidgetItem(title))
+        for title, icon, page in pages:
+            self.nav.addItem(QListWidgetItem(QIcon(str(RESOURCES / "icons" / f"{icon}.svg")), title))
             self.stack.addWidget(page)
         self.nav.currentRowChanged.connect(self._go)
 
@@ -216,9 +198,19 @@ class MainWindow(QMainWindow):
         inner = QWidget(); il = QVBoxLayout(inner); il.setContentsMargins(16, 12, 16, 16); il.addWidget(self.stack)
         cl.addWidget(inner, 1)
 
+        # Marca en la parte superior de la navegación
+        side = QWidget(); side.setObjectName("side"); side.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        side.setFixedWidth(230)
+        brand_icon = QLabel(); brand_icon.setPixmap(app_icon().pixmap(QSize(34, 34)))
+        brand = QLabel(f"{APP_NAME}<br><span style='font-size:8pt; color:#94A3B8; font-weight:400'>v{APP_VERSION}</span>")
+        brand.setObjectName("brand")
+        top = QHBoxLayout(); top.setContentsMargins(16, 16, 12, 10); top.addWidget(brand_icon); top.addWidget(brand, 1)
+        sl = QVBoxLayout(side); sl.setContentsMargins(0, 0, 0, 0); sl.setSpacing(0)
+        sl.addLayout(top); sl.addWidget(self.nav, 1)
+
         central = QWidget()
         h = QHBoxLayout(central); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(0)
-        h.addWidget(self.nav); h.addWidget(content, 1)
+        h.addWidget(side); h.addWidget(content, 1)
         self.setCentralWidget(central)
         # Sin conexión configurada, se abre directamente en Conexión.
         self.nav.setCurrentRow(0 if session.config.connection.address else 1)
