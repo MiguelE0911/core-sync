@@ -51,5 +51,5 @@ Las evidencias quedan en `Evidencias` de la carpeta personal (en BOSGAME y en lo
 - [x] Fase 2: monitoreo (5–9)
 - [x] Fase 3: red, servicios y puerto de práctica (10–15)
 - [x] Fase 4: archivos, respaldos y ruta revelada (16–23, 25)
-- [ ] Fase 5: historial sincronizado e informe (24)
+- [x] Fase 5: historial sincronizado e informe (24)
 - [ ] Fase 6: identidad final, ejecutable y documentación

@@ -209,7 +209,9 @@ class ConnectionPage(QWidget):
     # -- acciones ----------------------------------------------------------------
     def on_save(self) -> None:
         if self._apply_form():
-            self.log(f"Configuración guardada en {AppConfig.path()} (sin contraseñas).\n")
+            op = workspace.record_config_saved(self.session, self.remember.isChecked() and bool(
+                self.password.text() or load_password(self.session.config.connection)))
+            self.log(format_op(op))
 
     def on_connect_toggle(self) -> None:
         if self.session.connected:

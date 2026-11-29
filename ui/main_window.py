@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QUrl
-from PySide6.QtGui import QDesktopServices, QIcon
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMainWindow,
     QProgressBar, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -17,6 +17,7 @@ from core.units import gib, pct
 from ops import monitor
 from ui.connection_page import ConnectionPage
 from ui.files_page import FilesPage
+from ui.history_page import HistoryPage
 from ui.monitor_page import MonitorPage
 from ui.network_page import NetworkPage
 from ui.widgets import hms
@@ -160,39 +161,6 @@ class DashboardPage(QWidget):
                                    op.status, op.error or op.message]):
             self.recent.setItem(0, col, QTableWidgetItem(val))
         self.recent.resizeColumnsToContents()
-
-
-class HistoryPage(QWidget):
-    COLS = ["inicio", "accion", "nombre_accion", "resultado", "ejecutada", "verificada", "destino", "mensaje", "error"]
-
-    def __init__(self, session: Session):
-        super().__init__()
-        self.session = session
-        self.table = QTableWidget(0, len(self.COLS))
-        self.table.setHorizontalHeaderLabels(["Inicio", "Acción", "Nombre", "Resultado", "Ejecutada",
-                                              "Verificada", "Destino", "Mensaje", "Error"])
-        self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.table.horizontalHeader().setStretchLastSection(True)
-        self.info = QLabel(); self.info.setObjectName("muted")
-        btn_open = QPushButton("Abrir carpeta local del historial")
-        btn_open.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.session.log.folder))))
-        top = QHBoxLayout(); top.addWidget(self.info, 1); top.addWidget(btn_open)
-        lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(self.table, 1)
-        session.operation_recorded.connect(self.reload)
-        session.config_changed.connect(self.reload)
-        self.reload()
-
-    def reload(self, *_args) -> None:
-        rows = self.session.log.rows()
-        self.table.setRowCount(len(rows))
-        for r, row in enumerate(reversed(rows)):
-            for c, key in enumerate(self.COLS):
-                self.table.setItem(r, c, QTableWidgetItem(row.get(key, "")))
-        self.table.resizeColumnsToContents()
-        pend = len(self.session.log.pending_ids())
-        self.info.setText(f"{len(rows)} operaciones registradas en {self.session.log.csv_path} · "
-                          f"{pend} pendientes de sincronizar con BOSGAME")
 
 
 class AboutPage(QWidget):

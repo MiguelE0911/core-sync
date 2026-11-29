@@ -1,7 +1,6 @@
 """Acción 15: plantillas del menú, comprobación de cierre, evidencias y ciclo."""
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest

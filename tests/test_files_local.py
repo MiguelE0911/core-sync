@@ -1,5 +1,4 @@
 """Acciones 16-23 y 25 con las plantillas reales contra carpetas temporales."""
-import shutil
 import subprocess
 import threading
 import zipfile

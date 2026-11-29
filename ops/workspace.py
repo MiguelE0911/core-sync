@@ -24,6 +24,33 @@ $os = Get-CimInstance Win32_OperatingSystem
 """
 
 
+# -- Acción 1 ---------------------------------------------------------------
+def record_config_saved(session: Session, remember_password: bool) -> OpResult:
+    """Registra el guardado de la configuración y lo comprueba releyendo el archivo y el almacén de credenciales."""
+    from app.config import AppConfig, ConfigError, load_password  # import local: evita ciclos
+
+    c = session.config.connection
+    op = OpResult(1, "Configurar acceso", destination=str(AppConfig.path()),
+                  params={"equipo": c.host_name, "direccion": c.address, "puerto": c.port, "usuario": c.username,
+                          "carpeta_base": session.config.lab.base_path,
+                          "rango_tcp": f"{session.config.lab.tcp_range_start}-{session.config.lab.tcp_range_end}",
+                          "contrasena_guardada": remember_password})
+    op.executed = True
+    try:
+        reloaded = AppConfig.load()
+    except ConfigError as e:
+        op.error = str(e)
+        return session.record(op)
+    stored = bool(c.address and c.username and load_password(c))
+    op.verified = reloaded == session.config and stored == remember_password
+    op.message = ("Configuración guardada y releída sin diferencias; la contraseña "
+                  + ("está en el Administrador de credenciales de Windows." if stored else "no se guardó.")
+                  + " El archivo JSON no contiene contraseñas.")
+    if not op.verified:
+        op.message = "La configuración releída no coincide con la guardada."
+    return session.record(op)
+
+
 # -- Acción 3 ---------------------------------------------------------------
 def connect(session: Session, password: str) -> OpResult:
     c = session.config.connection
