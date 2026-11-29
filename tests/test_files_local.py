@@ -1,0 +1,223 @@
+"""Acciones 16-23 y 25 con las plantillas reales contra carpetas temporales."""
+import shutil
+import subprocess
+import threading
+import zipfile
+from pathlib import Path
+
+import pytest
+
+from app.config import AppConfig, LabConfig, StudentConfig
+from app.session import Session
+from core import transfer as tr
+from core.integrity import sha256_file
+from ops import backup, cleanup, files, revealed, workspace
+from tests.conftest import LocalPSBackend
+
+
+def make_session(tmp_path, backend) -> Session:
+    cfg = AppConfig(lab=LabConfig(base_path=str(tmp_path / "Laboratorio")),
+                    student=StudentConfig(full_name="Ana Martínez", group="1A", student_id="AMartinez"),
+                    local_dir=str(tmp_path / "local"))
+    s = Session(cfg)
+    s.backend = backend
+    s.remote.computer_name = "BOSGAME"
+    assert workspace.prepare_workspace(s).verified
+    return s
+
+
+@pytest.fixture
+def s(tmp_path, local_ps):
+    return make_session(tmp_path, local_ps)
+
+
+def root(s) -> Path:
+    return Path(s.personal_root)
+
+
+# -- 16 y 17 -----------------------------------------------------------------------
+def test_list_and_create_subfolder(s):
+    (root(s) / "Archivos" / "a.txt").write_text("hola")
+    op = files.list_folder(s)
+    assert op.verified, op.error
+    names = {i["nombre"]: i for i in op.data["elementos"]}
+    assert names["Archivos"]["tipo"] == "Carpeta" and names["Archivos"]["tamano"] == 4
+
+    op = files.create_subfolder(s, "Archivos", "Nueva carpeta")
+    assert op.verified and not op.data["existia"]
+    (root(s) / "Archivos" / "Nueva carpeta" / "x.txt").write_text("1")
+    op = files.create_subfolder(s, "Archivos", "Nueva carpeta")
+    assert op.verified and op.data["existia"]
+    assert (root(s) / "Archivos" / "Nueva carpeta" / "x.txt").exists()
+
+
+def test_paths_cannot_escape(s, tmp_path):
+    assert "componente" in files.list_folder(s, "..").error
+    assert files.create_subfolder(s, "", "a:b").error
+    outside = tmp_path / "fuera"; outside.mkdir()
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(root(s) / "Archivos" / "enlace"), str(outside)],
+                   check=True, capture_output=True)
+    op = files.list_folder(s, "Archivos\\enlace")
+    assert op.error and "enlace" in op.error
+
+
+# -- 18 -------------------------------------------------------------------------------
+def test_upload_conflict_overwrite_and_empty(s, tmp_path):
+    src = tmp_path / "informe final.txt"
+    src.write_bytes(b"x" * 5000)
+    op = files.upload_file(s, str(src), "Archivos")
+    assert op.verified, op.error
+    dest = root(s) / "Archivos" / "informe final.txt"
+    assert sha256_file(dest) == sha256_file(src)
+    assert not dest.with_name(dest.name + ".part").exists()
+    assert op.data["transferencia"]["state"] == tr.COMPLETED
+    assert set(op.params["tiempos_s"]) >= {tr.CONNECTING, tr.TRANSFERRING, tr.VERIFYING}
+
+    src.write_bytes(b"y" * 10)
+    again = files.upload_file(s, str(src), "Archivos")
+    assert again.error and again.data["conflicto"]
+    assert dest.read_bytes() == b"x" * 5000           # no se tocó
+    over = files.upload_file(s, str(src), "Archivos", overwrite=True)
+    assert over.verified and dest.read_bytes() == b"y" * 10
+
+    empty = tmp_path / "vacio.txt"; empty.write_bytes(b"")
+    op = files.upload_file(s, str(empty), "Archivos")
+    assert op.verified, op.error
+    assert op.data["transferencia"]["percent"] == 100.0
+
+
+class ChunkedBackend(LocalPSBackend):
+    """Simula SFTP: copia por bloques llamando al callback de progreso."""
+
+    def upload(self, local_path, remote_path, progress=None):
+        data = Path(local_path).read_bytes()
+        with open(remote_path, "wb") as f:
+            for i in range(0, len(data), 1000):
+                f.write(data[i:i + 1000])
+                if progress:
+                    progress(min(i + 1000, len(data)), len(data))
+
+
+def test_upload_cancel_removes_part(tmp_path):
+    s = make_session(tmp_path, ChunkedBackend())
+    src = tmp_path / "grande.bin"; src.write_bytes(b"z" * 20_000)
+    cancel = threading.Event()
+    seen = []
+
+    def progress(snap):  # el usuario pulsa "Cancelar" en cuanto empieza a transferir
+        seen.append(snap)
+        if snap.state == tr.TRANSFERRING:
+            cancel.set()
+
+    op = files.upload_file(s, str(src), "Archivos", progress=progress, cancel=cancel)
+    assert "cancelada" in op.error.lower()
+    assert op.data["transferencia"]["state"] == tr.CANCELLED
+    assert not list((root(s) / "Archivos").glob("grande.bin*"))
+    assert any(x.state == tr.TRANSFERRING for x in seen)
+
+
+# -- 19 -------------------------------------------------------------------------------
+def test_download_unique_names(s):
+    (root(s) / "Archivos" / "datos.csv").write_text("a,b\n1,2\n")
+    op = files.download_file(s, "Archivos\\datos.csv")
+    assert op.verified, op.error
+    first = Path(op.destination)
+    assert first.parent.name == "Descargas" and first.read_text() == "a,b\n1,2\n"
+    op2 = files.download_file(s, "Archivos/datos.csv")
+    assert op2.verified and Path(op2.destination).name == "datos (1).csv"
+    missing = files.download_file(s, "Archivos\\no_existe.txt")
+    assert missing.error and "no existe" in missing.error
+
+
+# -- 20 -------------------------------------------------------------------------------
+def test_copy_conflicts(s):
+    (root(s) / "Archivos" / "a.txt").write_text("original")
+    op = files.copy_file(s, "Archivos\\a.txt", "Archivos")
+    assert op.error and op.data["conflicto"] and not op.executed
+    op = files.copy_file(s, "Archivos\\a.txt", "Archivos", "rename")
+    assert op.verified and op.destination.endswith("a (1).txt")
+    assert files.copy_file(s, "Archivos\\a.txt", "Archivos", "overwrite").error   # mismo archivo
+    (root(s) / "Temporales" / "a.txt").write_text("viejo")
+    op = files.copy_file(s, "Archivos\\a.txt", "Temporales", "overwrite")
+    assert op.verified and (root(s) / "Temporales" / "a.txt").read_text() == "original"
+    assert (root(s) / "Archivos" / "a.txt").read_text() == "original"
+
+
+# -- 21 y 22 --------------------------------------------------------------------------
+def test_backup_and_verified_restore(s):
+    (root(s) / "Archivos" / "sub").mkdir()
+    (root(s) / "Archivos" / "sub" / "b.txt").write_text("bbb")
+    (root(s) / "Archivos" / "a.txt").write_text("aaa")
+    (root(s) / "Archivos" / "vacía").mkdir()
+    (root(s) / "Restaurados" / "no_incluir.txt").write_text("x")
+    op = backup.create_backup(s, "")
+    assert op.verified, op.error
+    zip_path = Path(op.data["zip"])
+    with zipfile.ZipFile(zip_path) as z:
+        names = z.namelist()
+    assert "Archivos/sub/b.txt" in names and "Archivos/vacía/" in names
+    assert not any(n.startswith(("Respaldos/", "Restaurados/")) for n in names)
+
+    # Un segundo respaldo no incluye el primero.
+    listing = backup.list_backups(s)
+    assert [b["respaldo"] for b in listing.data] == [op.params["respaldo"]]
+
+    r = backup.restore_backup(s, op.params["respaldo"])
+    assert r.verified, r.error or r.message
+    dest = Path(r.data["destino"])
+    assert dest.parent.name == "Restaurados"
+    assert (dest / "Archivos" / "sub" / "b.txt").read_text() == "bbb"
+    assert (root(s) / "Archivos" / "a.txt").read_text() == "aaa"   # originales intactos
+
+    r2 = backup.restore_backup(s, op.params["respaldo"])            # no sobrescribe la restauración anterior
+    assert r2.verified and r2.data["destino"] != r.data["destino"]
+
+    with open(zip_path, "ab") as f:                                  # respaldo dañado
+        f.write(b"\0")
+    bad = backup.restore_backup(s, op.params["respaldo"])
+    assert bad.error and "dañado" in bad.error
+
+
+def test_backup_rejects_excluded_and_bad_ids(s):
+    assert backup.create_backup(s, "Respaldos").error
+    assert backup.restore_backup(s, "..\\x_20260101-000000").error
+
+
+# -- 23 -------------------------------------------------------------------------------
+def test_cleanup_only_temporales(s):
+    t = root(s) / "Temporales"
+    (t / "sub").mkdir()
+    (t / "a.tmp").write_bytes(b"1" * 100)
+    (t / "sub" / "b.tmp").write_bytes(b"2" * 50)
+    (root(s) / "Archivos" / "keep.txt").write_text("k")
+    scan = cleanup.scan_temp(s)
+    assert scan.verified and {f["ruta"] for f in scan.data["archivos"]} == {"a.tmp", "sub\\b.tmp"}
+
+    bad = cleanup.delete_temp(s, ["..\\Archivos\\keep.txt"])
+    assert bad.error and (root(s) / "Archivos" / "keep.txt").exists()
+
+    op = cleanup.delete_temp(s, ["a.tmp", "sub\\b.tmp", "no_existe.tmp"])
+    assert op.executed
+    assert op.data["liberado"] == 150 and op.data["liberado_carpeta"] == 150
+    assert not (t / "a.tmp").exists() and not op.verified                # un fallo registrado
+    assert "no_existe.tmp" in op.message
+
+
+# -- 25 -------------------------------------------------------------------------------
+def test_revealed_path(s, tmp_path):
+    folder = tmp_path / "Entrega docente"
+    folder.mkdir()
+    (folder / "pista final.txt").write_text("secreto")
+    op = revealed.list_revealed(s, f'"{folder}"')
+    assert op.verified, op.error
+    [f] = op.data["archivos"]
+    rec = revealed.download_revealed(s, f["ruta"])
+    assert rec.verified, rec.error
+    assert Path(rec.destination).parent.name == "Recuperados"
+    assert rec.data["original"]["sin_cambios"]
+    assert (folder / "pista final.txt").read_text() == "secreto"
+
+    missing = revealed.list_revealed(s, str(tmp_path / "No existe"))
+    assert missing.error and "no existe" in missing.error
+    for bad in ("relativa\\x", "C:\\a*b", ""):
+        assert revealed.list_revealed(s, bad).error

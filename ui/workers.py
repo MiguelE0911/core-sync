@@ -6,6 +6,7 @@ siempre en el hilo principal mediante una conexión en cola.
 """
 from __future__ import annotations
 
+import inspect
 import traceback
 from typing import Any, Callable
 
@@ -23,6 +24,12 @@ class Worker(QRunnable):
         super().__init__()
         self.fn, self.args, self.kwargs = fn, args, kwargs
         self.signals = WorkerSignals()
+        try:
+            accepts_progress = "progress" in inspect.signature(fn).parameters
+        except (TypeError, ValueError):
+            accepts_progress = False
+        if accepts_progress and "progress" not in kwargs:
+            self.kwargs["progress"] = self.signals.progress.emit
 
     @Slot()
     def run(self) -> None:

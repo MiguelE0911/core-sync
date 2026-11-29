@@ -16,6 +16,7 @@ from core.result import OpResult
 from core.units import gib, pct
 from ops import monitor
 from ui.connection_page import ConnectionPage
+from ui.files_page import FilesPage
 from ui.monitor_page import MonitorPage
 from ui.network_page import NetworkPage
 from ui.widgets import hms
@@ -232,6 +233,7 @@ class MainWindow(QMainWindow):
             ("Conexión y estudiante", ConnectionPage(session)),
             ("Monitoreo", MonitorPage(session)),
             ("Red y servicios", NetworkPage(session)),
+            ("Archivos y mantenimiento", FilesPage(session)),
             ("Historial e informes", HistoryPage(session)),
             ("Acerca de", AboutPage()),
         ]
