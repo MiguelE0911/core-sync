@@ -64,6 +64,8 @@ class ConnectionPage(QWidget):
         self.practice_port = QSpinBox(); self.practice_port.setRange(0, 65535); self.practice_port.setSpecialValueText("(sin definir)")
         self.services = QLineEdit(); self.services.setPlaceholderText("Nombres separados por coma, p. ej. sshd, W3SVC")
         self.cpu_interval = QDoubleSpinBox(); self.cpu_interval.setRange(0.2, 10); self.cpu_interval.setSingleStep(0.5); self.cpu_interval.setSuffix(" s")
+        self.tcp_timeout = QDoubleSpinBox(); self.tcp_timeout.setRange(0.2, 10); self.tcp_timeout.setSingleStep(0.5); self.tcp_timeout.setSuffix(" s")
+        self.ping_count = QSpinBox(); self.ping_count.setRange(1, 20)
         g2 = QGroupBox("Parámetros del laboratorio (los entrega el docente)")
         f2 = QFormLayout(g2)
         f2.addRow("Carpeta base", self.base_path)
@@ -73,6 +75,8 @@ class ConnectionPage(QWidget):
         f2.addRow("Puerto de práctica", self.practice_port)
         f2.addRow("Servicios a consultar", self.services)
         f2.addRow("Intervalo de CPU", self.cpu_interval)
+        f2.addRow("Espera prueba TCP", self.tcp_timeout)
+        f2.addRow("Ecos ICMP", self.ping_count)
 
         # -- Estudiante (acción 2) --
         self.full_name = QLineEdit()
@@ -116,7 +120,8 @@ class ConnectionPage(QWidget):
             f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
             f.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.root_preview.setWordWrap(True)
-        for spin in (self.port, self.timeout, self.range_start, self.range_end, self.practice_port, self.cpu_interval):
+        for spin in (self.port, self.timeout, self.range_start, self.range_end, self.practice_port, self.cpu_interval,
+                     self.tcp_timeout, self.ping_count):
             spin.setMinimumWidth(110)
             spin.setMaximumWidth(150)
 
@@ -150,6 +155,7 @@ class ConnectionPage(QWidget):
         self.base_path.setText(l.base_path); self.range_start.setValue(l.tcp_range_start); self.range_end.setValue(l.tcp_range_end)
         self.practice_service.setText(l.practice_service); self.practice_port.setValue(l.practice_port or 0)
         self.services.setText(", ".join(l.services_to_query)); self.cpu_interval.setValue(l.cpu_interval_s)
+        self.tcp_timeout.setValue(l.tcp_timeout_s); self.ping_count.setValue(l.ping_count)
         self.full_name.setText(s.full_name); self.group.setText(s.group); self.student_id.setText(s.student_id)
         self.remember.setChecked(bool(c.address and c.username and load_password(c)))
         self._update_preview()
@@ -164,7 +170,8 @@ class ConnectionPage(QWidget):
                 base_path=self.base_path.text(), tcp_range_start=self.range_start.value(),
                 tcp_range_end=self.range_end.value(), practice_service=self.practice_service.text(),
                 practice_port=self.practice_port.value() or None,
-                services_to_query=self.services.text().split(","), cpu_interval_s=self.cpu_interval.value()),
+                services_to_query=self.services.text().split(","), cpu_interval_s=self.cpu_interval.value(),
+                tcp_timeout_s=self.tcp_timeout.value(), ping_count=self.ping_count.value()),
             student=StudentConfig(full_name=self.full_name.text(), group=self.group.text(),
                                   student_id=self.student_id.text()),
             local_dir=self.session.config.local_dir,
