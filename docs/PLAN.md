@@ -91,7 +91,13 @@ Después del cierre se repite `Get-NetTCPConnection` y la prueba TCP (un timeout
 3. **Red y servicios (10–15).** Incluye el módulo completo del puerto de práctica con su secuencia de demostración.
 4. **Archivos y mantenimiento (16–23, 25).** Motor de transferencias, respaldos con manifiesto, restauración verificada, limpieza y ruta revelada.
 5. **Historial e informe (24).** Cola de pendientes, sincronización idempotente, informe HTML.
-6. **Identidad y entrega.** Logo/icono, paleta QSS, tipografía (p. ej. Inter, OFL), pantalla Acerca de con licencias, PyInstaller `.exe`, manual, ficha del producto, matriz de 25 acciones, registro del uso de IA.
+6. **Identidad y entrega.** Logo/icono, paleta QSS, tipografía, pantalla Acerca de con licencias, PyInstaller `.exe`, manual, ficha del producto, matriz de 25 acciones, registro del uso de IA.
+   *Hecho:*
+   - Logo, icono e iconos de navegación en SVG propio; `app.ico` multirresolución generado con `tools/make_icon.py`.
+   - Tipografía Segoe UI del sistema: no se redistribuyen fuentes.
+   - Créditos en `app/credits.py`, verificados contra los metadatos por `tests/test_credits.py`.
+   - Un solo `.exe` con `tools/build.py`: pruebas, PyInstaller, autoprueba `--smoke-test` del ejecutable empaquetado y SHA-256.
+   - Documentación en `docs/` (MANUAL, FICHA_PRODUCTO, MATRIZ_25_ACCIONES, LICENCIAS_TERCEROS y la plantilla USO_IA), con capturas generadas por `tools/capturas.py`.
 
 **Preparación de BOSGAME (documentar en el manual):** habilitar la capacidad OpenSSH Server, servicio `sshd` en automático, regla de firewall en el 22 y una cuenta con permisos de administrador. Para la defensa: una sesión SSH con una cuenta administradora obtiene un token elevado, sin el filtrado de UAC.
 

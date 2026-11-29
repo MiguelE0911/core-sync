@@ -26,8 +26,10 @@ PALETTE = {
 QSS = f"""
 * {{ font-family: "Segoe UI", "Inter", sans-serif; font-size: 10pt; color: {PALETTE['text']}; }}
 QMainWindow, QWidget#content {{ background: {PALETTE['bg']}; }}
+QWidget#side {{ background: {PALETTE['navy']}; }}
+QLabel#brand {{ color: white; font-size: 13pt; font-weight: 700; }}
 QListWidget#nav {{
-    background: {PALETTE['navy']}; border: none; padding-top: 8px; outline: 0;
+    background: {PALETTE['navy']}; border: none; padding-top: 4px; outline: 0;
 }}
 QListWidget#nav::item {{ color: #CBD5E1; padding: 10px 14px; border-left: 3px solid transparent; }}
 QListWidget#nav::item:selected {{
@@ -71,6 +73,26 @@ QPushButton:hover {{ background: {PALETTE['teal']}; }}
 QPushButton:disabled {{ background: #94A3B8; color: #E2E8F0; }}
 QPushButton[flat="true"] {{ background: transparent; color: {PALETTE['teal_dark']}; border: 1px solid {PALETTE['teal_dark']}; }}
 QPlainTextEdit#console {{ font-family: "Cascadia Mono", "Consolas", monospace; font-size: 9pt; background: #0F172A; color: #E2E8F0; }}
+QComboBox {{
+    background: white; border: 1px solid {PALETTE['border']}; border-radius: 5px; padding: 6px 30px 6px 8px;
+    min-height: 22px; color: {PALETTE['text']};
+}}
+QComboBox:focus, QComboBox:on {{ border: 1px solid {PALETTE['teal']}; }}
+QComboBox::drop-down {{ subcontrol-origin: padding; subcontrol-position: top right; width: 24px;
+    border-left: 1px solid {PALETTE['border']}; background: {PALETTE['bg']};
+    border-top-right-radius: 5px; border-bottom-right-radius: 5px; }}
+QComboBox::down-arrow {{ image: url({_RES}/arrow_down.svg); width: 10px; height: 6px; }}
+QComboBox QAbstractItemView {{ background: white; border: 1px solid {PALETTE['border']}; outline: 0;
+    selection-background-color: #CCFBF1; selection-color: {PALETTE['text']}; padding: 2px; }}
+QComboBox QLineEdit {{ border: none; padding: 0; background: transparent; }}
+QHeaderView {{ background: {PALETTE['bg']}; border: none; }}
+QTableCornerButton::section {{ background: {PALETTE['bg']}; border: none; }}
+QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
+QScrollBar::handle {{ background: #CBD5E1; border-radius: 4px; min-height: 24px; min-width: 24px; }}
+QScrollBar::handle:hover {{ background: #94A3B8; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 QHeaderView::section {{ background: {PALETTE['bg']}; border: none; border-bottom: 1px solid {PALETTE['border']}; padding: 4px; font-weight: 600; }}
 """
 
