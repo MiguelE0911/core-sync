@@ -98,5 +98,5 @@ $res = @(foreach ($t in {ps_str_array(targets)}) {{
         op.verified = not failed and d["liberado"] == d["liberado_carpeta"]
         op.message = (f"Borrados {len(deleted)} de {len(rows)}; espacio liberado {d['liberado']} bytes "
                       f"(Temporales: {d['bytes_antes']} → {d['bytes_despues']} bytes)."
-                      + (f" Fallos: " + "; ".join(f"{r['ruta']}: {r['error']}" for r in failed) if failed else ""))
+                      + (" Fallos: " + "; ".join(f"{r['ruta']}: {r['error']}" for r in failed) if failed else ""))
     return session.record(op)

@@ -17,7 +17,7 @@ from core.integrity import PS_SHA256_FN, sha256_file
 from core.paths import PathValidationError, join_inside, validate_name
 from core.result import now_local
 from remote.backend import RemoteError
-from remote.ps import ps_str
+from remote.ps import PS_INSIDE_FN, ps_str
 
 EVIDENCE_DIR = "Evidencias"
 
@@ -53,13 +53,15 @@ def save_evidence(session: Session, slug: str, text: str) -> Evidence:
 
     local = session.config.local_path(EVIDENCE_DIR) / name
     local.write_bytes(body.encode("utf-8-sig"))
-    ev.local_path, ev.sha256 = str(local), sha256_file(local)
+    return upload_verified(session, local, folder, remote)
 
+
+def upload_verified(session: Session, local: Path, folder: str, remote: str) -> Evidence:
+    """Crea `folder` en BOSGAME, sube `local` por SFTP a `remote` y compara SHA-256 en ambos lados."""
+    ev = Evidence(local_path=str(local), sha256=sha256_file(local))
     try:
-        res = session.backend.run_ps(f"""
-$dir = {ps_str(folder)}
-$full = [IO.Path]::GetFullPath($dir)
-if ($full.TrimEnd('\\') -ne $dir.TrimEnd('\\')) {{ throw "Ruta de evidencias no canónica: $full" }}
+        res = session.backend.run_ps(PS_INSIDE_FN + f"""
+$dir = Resolve-Inside {ps_str(session.personal_root)} {ps_str(folder)}
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $true
 """, timeout_s=30)
@@ -70,17 +72,17 @@ $true
         res = session.backend.run_ps(PS_SHA256_FN + f"""
 $p = {ps_str(remote)}
 [pscustomobject]@{{ hash = Get-Sha256 $p; bytes = (Get-Item -LiteralPath $p).Length }}
-""", timeout_s=30)
+""", timeout_s=60)
     except (RemoteError, OSError) as e:
-        ev.error = f"No se pudo subir la evidencia: {e}"
+        ev.error = f"No se pudo subir {local.name}: {e}"
         return ev
     if not res.ok:
-        ev.error = f"No se pudo verificar la evidencia: {res.error}"
+        ev.error = f"No se pudo verificar {local.name} en BOSGAME: {res.error}"
         return ev
     ev.remote_path = remote
     ev.verified = str((res.data or {}).get("hash", "")).upper() == ev.sha256
     if not ev.verified:
-        ev.error = "El hash de la evidencia en BOSGAME no coincide con el local."
+        ev.error = f"El SHA-256 de {local.name} en BOSGAME no coincide con el local."
     return ev
 
 
