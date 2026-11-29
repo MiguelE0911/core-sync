@@ -82,6 +82,8 @@ class LabConfig(BaseModel):
     practice_port: int | None = None
     services_to_query: list[str] = Field(default_factory=list)
     cpu_interval_s: float = 1.0
+    tcp_timeout_s: float = 1.5
+    ping_count: int = 4
 
     @field_validator("base_path")
     @classmethod
@@ -118,6 +120,10 @@ class LabConfig(BaseModel):
             raise ValueError("El puerto de práctica debe estar entre 1 y 65535.")
         if not 0.2 <= self.cpu_interval_s <= 10:
             raise ValueError("El intervalo de CPU debe estar entre 0.2 y 10 s.")
+        if not 0.2 <= self.tcp_timeout_s <= 10:
+            raise ValueError("La espera de la prueba TCP debe estar entre 0.2 y 10 s.")
+        if not 1 <= self.ping_count <= 20:
+            raise ValueError("El número de ecos ICMP debe estar entre 1 y 20.")
         return self
 
 

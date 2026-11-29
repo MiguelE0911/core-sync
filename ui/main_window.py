@@ -16,7 +16,9 @@ from core.result import OpResult
 from core.units import gib, pct
 from ops import monitor
 from ui.connection_page import ConnectionPage
-from ui.monitor_page import MonitorPage, hms
+from ui.monitor_page import MonitorPage
+from ui.network_page import NetworkPage
+from ui.widgets import hms
 from ui.theme import StatusBadge
 from ui.workers import run_async
 
@@ -229,6 +231,7 @@ class MainWindow(QMainWindow):
             ("Panel principal", DashboardPage(session)),
             ("Conexión y estudiante", ConnectionPage(session)),
             ("Monitoreo", MonitorPage(session)),
+            ("Red y servicios", NetworkPage(session)),
             ("Historial e informes", HistoryPage(session)),
             ("Acerca de", AboutPage()),
         ]

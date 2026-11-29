@@ -51,8 +51,8 @@ docs/                        # manual, matriz de 25 acciones, ficha de producto,
 | 8 | Almacenamiento | `Win32_LogicalDisk -Filter DriveType=3` → capacidad, usado y libre por unidad |
 | 9 | Procesos | `Get-Process` → Name, Id, CPU(s), WorkingSet64; filtro para localizar el proceso de prueba |
 | 10 | Red | `Get-NetIPConfiguration -Detailed` + `Get-NetAdapter` (MAC); varias interfaces y campos vacíos |
-| 11 | Conectividad | Desde el cliente: ping ICMP (`ping -n`) y conexión TCP al puerto SSH con tiempo medido. Se indica el método; "sin respuesta" no se interpreta como "apagado" |
-| 12 | Puertos TCP | Escaneo `socket.connect_ex` solo en el rango de la config, en paralelo y con timeout: aceptado / rechazado (RST) / indeterminado (timeout) |
+| 11 | Conectividad | Desde el cliente: ICMP con `IcmpSendEcho` (iphlpapi vía ctypes: sin administrador e independiente del idioma, a diferencia de analizar `ping -n`), conexión TCP al puerto SSH y, si hay sesión, un comando por SSH; todo con tiempo medido. Se indica el método; "sin respuesta" no se interpreta como "apagado" |
+| 12 | Puertos TCP | Conexión TCP solo en el rango de la config, en paralelo y con timeout: aceptado / rechazado (RST) / indeterminado (timeout). Se usa `TCP_NOSYNRETRIES`, porque Windows reintenta el SYN tras un RST y tarda ~2 s en informar el rechazo. Con sesión se contrasta con `Get-NetTCPConnection -State Listen` |
 | 13 | Servicios | `Get-Service -Name <lista de config>` con estado real; no se deduce el servicio por el puerto |
 | 14 | Administrar servicio | `Start/Stop/Restart-Service` solo sobre el servicio autorizado, seguido de `Get-Service` para verificar |
 | 15 | Puerto de práctica | Menú de 5 opciones (ver abajo) |
@@ -73,6 +73,10 @@ docs/                        # manual, matriz de 25 acciones, ficha de producto,
 3. `Stop-Service -Name <servicio autorizado>`
 4. `Stop-Process -Id <pid validado>`: solo si el PID pertenece al proceso o servicio de práctica
 5. `Start-Service -Name <servicio>` → comprobar estado, puerto accesible y SSH operativo
+
+La opción 4 valida el PID también en BOSGAME, en el mismo script y justo antes de `Stop-Process`: debe escuchar en el puerto de práctica o ser el proceso del servicio autorizado, y nunca puede ser `sshd` ni un proceso de la sesión remota. La interfaz solo ejecuta una instrucción si se mostró antes y no cambió desde entonces.
+
+**Evidencias (`ops/evidence.py`).** Archivo .txt guardado en local, subido por SFTP a `Evidencias` y verificado con SHA-256 calculado en BOSGAME con .NET (`Get-FileHash` falla si `PSModulePath` viene alterado). Se usa SFTP porque la línea de comandos de Windows admite ~32 K caracteres.
 
 Después del cierre se repite `Get-NetTCPConnection` y la prueba TCP (un timeout por sí solo no cuenta como cierre). Si el proceso reaparece, se detecta y se avisa. La evidencia (instrucción, salida y comprobaciones) se guarda en `Evidencias` **antes** de restaurar. "Laboratorio listo" solo se muestra cuando todas las comprobaciones pasan.
 

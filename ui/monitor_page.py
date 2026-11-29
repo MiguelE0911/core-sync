@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QTimer
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QProgressBar, QPushButton,
-    QSpinBox, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QSpinBox, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from app.session import Session
@@ -15,74 +15,10 @@ from core.result import OpResult
 from core.units import gib, mib, or_na, pct
 from ops import monitor
 from ui.theme import PALETTE, StatusBadge
+from ui.widgets import ConnectedSection, NumItem, hms, make_table
 from ui.workers import run_async
 
 AUTO_CPU_MS = 5000
-
-
-class NumItem(QTableWidgetItem):
-    """Celda que ordena por valor numérico y muestra texto formateado."""
-
-    def __init__(self, value, text: str | None = None):
-        super().__init__(text if text is not None else or_na(value))
-        self.value = value if value is not None else float("-inf")
-        self.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-
-    def __lt__(self, other):
-        return self.value < other.value if isinstance(other, NumItem) else super().__lt__(other)
-
-
-def make_table(headers: list[str]) -> QTableWidget:
-    t = QTableWidget(0, len(headers))
-    t.setHorizontalHeaderLabels(headers)
-    t.verticalHeader().setVisible(False)
-    t.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-    t.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-    t.horizontalHeader().setStretchLastSection(True)
-    return t
-
-
-def hms(iso: str | None) -> str:
-    try:
-        return datetime.fromisoformat(iso).strftime("%H:%M:%S")  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return "?"
-
-
-class ConnectedSection(QWidget):
-    """Base: deshabilita los botones remotos sin conexión y muestra el estado de cada consulta."""
-
-    def __init__(self, session: Session):
-        super().__init__()
-        self.session = session
-        self.remote_buttons: list[QPushButton] = []
-        self.status = StatusBadge()
-        session.connection_changed.connect(self._on_connection)
-
-    def _on_connection(self, *_args) -> None:
-        connected = self.session.connected
-        for b in self.remote_buttons:
-            b.setEnabled(connected)
-            b.setToolTip("" if connected else "Requiere conexión activa con BOSGAME.")
-        if not connected:
-            self.status.set_status("desconectado", "Sin conexión")
-
-    def launch(self, fn, *args, on_done, busy_text: str = "Consultando…") -> None:
-        self.status.set_status("conectando", busy_text)
-        for b in self.remote_buttons:
-            b.setEnabled(False)
-        run_async(fn, self.session, *args, on_done=lambda op: self._finish(op, on_done), on_fail=self._fail)
-
-    def _finish(self, op: OpResult, on_done) -> None:
-        self._on_connection()
-        self.status.set_status(op.status, f"{op.status.capitalize()} · {op.finished_at:%H:%M:%S}"
-                               + (f" · {op.error}" if op.error else ""))
-        if not op.error:
-            on_done(op)
-
-    def _fail(self, e: Exception) -> None:
-        self._on_connection()
-        self.status.set_status("error", f"Error: {e}")
 
 
 # -- Acción 5 -------------------------------------------------------------------
