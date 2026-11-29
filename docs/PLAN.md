@@ -61,8 +61,8 @@ docs/                        # manual, matriz de 25 acciones, ficha de producto,
 | 18 | Enviar archivo | SFTP `put` a `<nombre>.part` con callback de progreso → `rename`; SHA-256 local frente a `Get-FileHash` remoto; pregunta antes de sobrescribir |
 | 19 | Descargar archivo | SFTP `get` a `.part` local → hash → se renombra solo si coincide |
 | 20 | Copiar en BOSGAME | `Copy-Item`; si el nombre existe, se ofrece sobrescribir o crear `archivo (n).ext`; se verifica con el hash |
-| 21 | Respaldo | `Compress-Archive` de la carpeta elegida → `Respaldos\<id>_<fecha>.zip` + `manifest.json` (ruta, tamaño, SHA-256, fecha). Se excluyen Respaldos y Restaurados |
-| 22 | Restaurar | `Expand-Archive` → `Restaurados\<id_respaldo>\`; se recalculan los hashes y se comparan con el manifiesto archivo por archivo |
+| 21 | Respaldo | `System.IO.Compression.ZipArchive` (.NET; `Compress-Archive` depende de la autocarga de módulos) → `Respaldos\<id>_<fecha>.zip` + `<id>_<fecha>.manifest.json` (origen, fecha, SHA-256 del zip y, por archivo, ruta, tamaño y SHA-256; también las carpetas vacías). Se excluyen Respaldos y Restaurados, y se comprueba que el zip contenga exactamente lo del manifiesto |
+| 22 | Restaurar | Se comprueba el SHA-256 del zip frente al manifiesto (detecta respaldos dañados), se valida que ninguna entrada salga del destino y se extrae en `Restaurados\<id_respaldo>\`, o con sufijo de fecha si ya existe. Después se compara archivo por archivo: coincide, difiere, falta o extra |
 | 23 | Limpiar temporales | Listar solo `Temporales` → selección en la UI → confirmación → `Remove-Item` por archivo. Se registra el espacio liberado real (antes/después) y los fallos |
 | 24 | Historial e informe | `actividad.csv` local con `op_id` único; se sube a BOSGAME. Si falla, queda como pendiente y se sincroniza por `op_id` sin duplicar. Informe HTML a `Informes` |
 | 25 | Ruta revelada | Ruta ingresada en la UI (con espacios, inexistente o sin permiso, con su mensaje) → listar → descargar a `Recuperados` local en solo lectura → comparar hashes |
@@ -80,7 +80,9 @@ La opción 4 valida el PID también en BOSGAME, en el mismo script y justo antes
 
 Después del cierre se repite `Get-NetTCPConnection` y la prueba TCP (un timeout por sí solo no cuenta como cierre). Si el proceso reaparece, se detecta y se avisa. La evidencia (instrucción, salida y comprobaciones) se guarda en `Evidencias` **antes** de restaurar. "Laboratorio listo" solo se muestra cuando todas las comprobaciones pasan.
 
-**Transferencias (18, 19 y 25).** Se muestran nombre, equipo, origen/destino, tamaño, bytes, %, velocidad actual (ventana móvil de unos 2 s) y promedio en MB/s, tiempo transcurrido, ETA ("calculando…" mientras no hay estimación válida) y estado (conectando, transfiriendo, verificando, completado, cancelado o error). Los tiempos de conexión, transferencia y verificación se miden por separado. Un archivo vacío no provoca divisiones entre cero. La cancelación usa una bandera que el callback revisa y lanza una excepción.
+**Rutas en BOSGAME (fase 4).** Además de `GetFullPath`, `Resolve-Inside` (`remote/ps.py`) rechaza cualquier componente que sea un junction o un symlink, porque podría sacar de la carpeta personal una ruta que parece interna.
+
+**Transferencias (18, 19 y 25).** Motor en `core/transfer.py`. En el envío, el archivo final solo aparece después de comparar el SHA-256 del `.part` en BOSGAME y luego hacer `Move-Item`. En la descarga, el `.part` local se renombra solo si el hash coincide; un `.part` que queda es incompleto. La acción 25 comprueba además que el original no cambie (hash, tamaño y fecha antes y después). Se muestran nombre, equipo, origen/destino, tamaño, bytes, %, velocidad actual (ventana móvil de unos 2 s) y promedio en MB/s, tiempo transcurrido, ETA ("calculando…" mientras no hay estimación válida) y estado (conectando, transfiriendo, verificando, completado, cancelado o error). Los tiempos de conexión, transferencia y verificación se miden por separado. Un archivo vacío no provoca divisiones entre cero. La cancelación usa una bandera que el callback revisa y lanza una excepción.
 
 ## Fases
 0. **Plan en el repo.** Copiar este plan a `docs/PLAN.md` dentro de `core-sync-oac`.

@@ -71,12 +71,14 @@ class ConnectedSection(QWidget):
         if not connected and not self._busy and self.show_disconnected:
             self.status.set_status("desconectado", "Sin conexión")
 
-    def launch(self, fn, *args, on_done, busy_text: str = "Consultando…", always: bool = False) -> None:
-        """Ejecuta fn(session, *args) en segundo plano. Acepta un OpResult o una lista de ellos."""
+    def launch(self, fn, *args, on_done, busy_text: str = "Consultando…", always: bool = False,
+               on_progress=None, **kwargs) -> None:
+        """Ejecuta fn(session, *args, **kwargs) en segundo plano. Acepta un OpResult o una lista de ellos."""
         self._busy = True
         self.status.set_status("conectando", busy_text)
         self._on_connection()
-        run_async(fn, self.session, *args, on_done=lambda r: self._finish(r, on_done, always), on_fail=self._fail)
+        run_async(fn, self.session, *args, on_done=lambda r: self._finish(r, on_done, always), on_fail=self._fail,
+                  on_progress=on_progress, **kwargs)
 
     def _finish(self, result, on_done, always: bool = False) -> None:
         self._busy = False

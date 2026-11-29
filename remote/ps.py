@@ -38,6 +38,30 @@ def ps_str_array(values: list[str]) -> str:
     return "@(" + ",".join(ps_str(v) for v in values) + ")"
 
 
+# Segunda capa de validación de rutas (la primera es core.paths en el cliente):
+# la ruta efectiva debe quedar dentro de $Root y ningún componente existente
+# puede ser un enlace (junction/symlink) que la saque de allí.
+PS_INSIDE_FN = r"""
+function Resolve-Inside([string]$Root, [string]$Path) {
+    $r = [IO.Path]::GetFullPath($Root).TrimEnd('\')
+    $f = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    if (-not ($f.Equals($r, [StringComparison]::OrdinalIgnoreCase) -or
+              $f.StartsWith($r + '\', [StringComparison]::OrdinalIgnoreCase))) {
+        throw "Ruta fuera de la carpeta permitida: $f"
+    }
+    $p = $f
+    while ($p.Length -gt $r.Length) {
+        if (Test-Path -LiteralPath $p) {
+            if ((Get-Item -LiteralPath $p -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw "La ruta contiene un enlace (junction o symlink) y no se sigue: $p"
+            }
+        }
+        $p = [IO.Path]::GetDirectoryName($p)
+    }
+    $f
+}
+"""
+
 _WRAPPER = """$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8

@@ -24,5 +24,18 @@ def pct(part: float | None, total: float | None, decimals: int = 1) -> float | N
     return round(part * 100 / total, decimals)
 
 
+def size_text(n: float | int | None) -> str:
+    """Tamaño de archivo legible (binario: KiB, MiB, GiB) con los bytes exactos si es pequeño."""
+    if n is None:
+        return "No disponible"
+    n = int(n)
+    if n < KIB:
+        return f"{n} B"
+    for unit, factor in (("GiB", GIB), ("MiB", MIB), ("KiB", KIB)):
+        if n >= factor:
+            return f"{n / factor:,.2f} {unit}"
+    return f"{n} B"
+
+
 def or_na(value) -> str:
     return "No disponible" if value in (None, "") else str(value)
