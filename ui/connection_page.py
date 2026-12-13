@@ -4,9 +4,10 @@ from __future__ import annotations
 from pydantic import ValidationError
 from PySide6.QtWidgets import (
     QCheckBox, QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QInputDialog, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
+    QHeaderView, QInputDialog, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
 
 from app.config import (
     AppConfig, ConnectionConfig, LabConfig, StudentConfig, delete_password, load_password, save_password,
@@ -17,6 +18,8 @@ from core.result import OpResult
 from ops import workspace
 from remote.backend import UnknownHostKey
 from ui import dialogs
+from ui.theme import PALETTE
+from ui.widgets import make_table
 from ui.workers import run_async
 
 
@@ -106,6 +109,10 @@ class ConnectionPage(QWidget):
         # -- Botones --
         self.btn_save = QPushButton("Guardar configuración")
         self.btn_connect = QPushButton("Conectar")
+        self.btn_test = QPushButton("Probar conexión")
+        self.btn_test.setToolTip("Comprueba red, SSH, credenciales y PowerShell sin abrir ni cambiar la sesión. "
+                                 "Usa los datos del formulario aunque no estén guardados.")
+        self.btn_test.clicked.connect(self.on_test)
         self.btn_prepare = QPushButton("Preparar carpeta personal")
         self.btn_identify = QPushButton("Registrar identificación")
         self.btn_save.clicked.connect(self.on_save)
@@ -113,10 +120,14 @@ class ConnectionPage(QWidget):
         self.btn_prepare.clicked.connect(self.on_prepare)
         self.btn_identify.clicked.connect(self.on_identify)
         buttons = QHBoxLayout()
-        for b in (self.btn_save, self.btn_connect, self.btn_prepare, self.btn_identify):
+        for b in (self.btn_save, self.btn_test, self.btn_connect, self.btn_prepare, self.btn_identify):
             buttons.addWidget(b)
         buttons.addStretch()
 
+        self.stages = make_table(["Etapa", "Resultado", "ms", "Detalle"])
+        self.stages.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+        self.stages.setMaximumHeight(190); self.stages.setVisible(False)
+        self.stages.setWordWrap(True)
         self.console = QPlainTextEdit(); self.console.setObjectName("console"); self.console.setReadOnly(True)
         self.console.setMinimumHeight(100); self.console.setMaximumHeight(150)
 
@@ -145,6 +156,7 @@ class ConnectionPage(QWidget):
         root = QVBoxLayout(self)
         root.addWidget(scroll, 1)
         root.addLayout(buttons)
+        root.addWidget(self.stages)
         root.addWidget(QLabel("Resultado de las operaciones"))
         root.addWidget(self.console)
 
@@ -238,6 +250,37 @@ class ConnectionPage(QWidget):
         self.log(f"Conectando a {c.address}:{c.port} como {c.username}…\n")
         self._start(workspace.connect, self.session, pwd, on_fail=lambda e: self._connect_failed(e, pwd))
 
+    # -- probar conexión (acción 3, sin abrir sesión) ---------------------------------
+    STAGE_STYLE = {"ok": ("✔ Correcto", PALETTE["ok"]), "aviso": ("▲ Aviso", PALETTE["warn"]),
+                   "error": ("✖ Falla", PALETTE["error"]), "omitido": ("– Omitida", PALETTE["muted"])}
+
+    def on_test(self) -> None:
+        try:
+            cfg = self.build_config()
+        except ValidationError as e:
+            msgs = [f"• {'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in e.errors()]
+            dialogs.warn(self, "Configuración no válida", "Corrige estos campos:", "\n".join(msgs))
+            return
+        pwd = self.password.text() or load_password(cfg.connection) or ""
+        self.log(f"Probando la conexión con {cfg.connection.address or '(sin IP)'}:{cfg.connection.port}…\n")
+        self._start(workspace.test_connection, self.session, pwd, cfg, on_done=self._tested,
+                    label="Probando la conexión con BOSGAME…")
+
+    def _tested(self, op: OpResult) -> None:
+        self._set_busy(False)
+        stages = (op.data or {}).get("etapas", []) if isinstance(op.data, dict) else []
+        self.stages.setVisible(bool(stages))
+        self.stages.setRowCount(len(stages))
+        for r, st in enumerate(stages):
+            text, color = self.STAGE_STYLE[st["estado"]]
+            state = QTableWidgetItem(text); state.setForeground(QColor(color))
+            ms = QTableWidgetItem("" if st["ms"] is None else f"{st['ms']:.0f}")
+            for c, item in enumerate([QTableWidgetItem(st["etapa"]), state, ms, QTableWidgetItem(st["detalle"])]):
+                self.stages.setItem(r, c, item)
+        self.stages.resizeColumnsToContents()
+        self.stages.resizeRowsToContents()
+        self.log(format_op(op))
+
     def reconnect(self) -> None:
         """Vuelve a abrir la sesión con los datos guardados (contraseña del formulario o de credenciales)."""
         if self.session.connected or self._busy:
@@ -276,9 +319,9 @@ class ConnectionPage(QWidget):
             self._start(workspace.write_identification, self.session)
 
     # -- utilidades -------------------------------------------------------------
-    def _start(self, fn, *args, on_fail=None) -> None:
+    def _start(self, fn, *args, on_fail=None, on_done=None, label: str = "Trabajando en BOSGAME…") -> None:
         self._set_busy(True)
-        run_async(fn, *args, on_done=self._done, on_fail=on_fail or self._show_error)
+        run_async(fn, *args, on_done=on_done or self._done, on_fail=on_fail or self._show_error, label=label)
 
     def _done(self, op: OpResult) -> None:
         self._set_busy(False)
@@ -307,6 +350,7 @@ class ConnectionPage(QWidget):
         self.btn_connect.setText("Desconectar" if connected else ("Conectando…" if self._busy else "Conectar"))
         self.btn_connect.setEnabled(not self._busy)
         self.btn_save.setEnabled(not self._busy)
+        self.btn_test.setEnabled(not self._busy)
         self.btn_prepare.setEnabled(ready)
         self.btn_identify.setEnabled(ready)
         tip = "" if ready else "Requiere conexión activa y datos completos del estudiante (guardados)."
