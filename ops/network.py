@@ -91,11 +91,12 @@ def connectivity(session: Session) -> OpResult:
         op.command += "\n[BOSGAME] PowerShell por la sesión SSH: $env:COMPUTERNAME"
         try:
             res = session.run_ps("$env:COMPUTERNAME", timeout_s=30)
-            data["ssh"] = {"metodo": "Comando PowerShell por la sesión SSH activa", "ok": res.ok,
-                           "ms": round(res.duration_s * 1000, 1), "equipo": res.data, "error": res.error}
+            data["ssh"] = {"metodo": "Sesión SSH activa + comando PowerShell ($env:COMPUTERNAME)", "ok": res.ok,
+                           "ms": round(res.duration_s * 1000, 1), "equipo": res.data, "error": res.error,
+                           "transporte": session.backend.is_connected()}
         except RemoteError as e:
-            data["ssh"] = {"metodo": "Comando PowerShell por la sesión SSH activa", "ok": False, "ms": None,
-                           "equipo": None, "error": str(e)}
+            data["ssh"] = {"metodo": "Sesión SSH activa + comando PowerShell ($env:COMPUTERNAME)", "ok": False, "ms": None,
+                           "equipo": None, "error": str(e), "transporte": session.backend.is_connected()}
     op.executed = True
     op.data = data
     icmp_ok = ping.received > 0
@@ -110,7 +111,7 @@ def connectivity(session: Session) -> OpResult:
     ]
     if data["ssh"]:
         parts.append(f"SSH: {'responde' if ssh_ok else 'sin respuesta'}"
-                     + (f" en {data['ssh']['ms']} ms" if ssh_ok else ""))
+                     + (f"; PowerShell contesta en {data['ssh']['ms']} ms (incluye su arranque)" if ssh_ok else ""))
     op.message = ". ".join(parts) + "."
     if not op.verified:
         op.message += " Ningún método obtuvo respuesta: revisa IP, red y firewall."

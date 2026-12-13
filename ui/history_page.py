@@ -24,6 +24,10 @@ class HistoryPage(ConnectedSection):
     def __init__(self, session: Session):
         super().__init__(session)
         self.info = QLabel(); self.info.setWordWrap(True)
+        self.legend = QLabel("Ejecutada = la instrucción se realizó en BOSGAME. Verificada = además se comprobó el "
+                             "estado real posterior (hash, estado del servicio, existencia…). «ejecutado» sin "
+                             "verificar significa que la comprobación no fue concluyente.")
+        self.legend.setObjectName("muted"); self.legend.setWordWrap(True)
         self.pending = QLabel()
         self.scope = QComboBox()
         self.scope.addItem("Sesión actual", "sesion"); self.scope.addItem("Todas las sesiones", "todo")
@@ -45,7 +49,7 @@ class HistoryPage(ConnectedSection):
         top = QHBoxLayout(); top.addWidget(self.btn_sync); top.addWidget(QLabel("Informe:")); top.addWidget(self.scope)
         top.addWidget(self.btn_report); top.addWidget(self.btn_open); top.addStretch(); top.addWidget(btn_folder)
         row = QHBoxLayout(); row.addWidget(self.pending); row.addWidget(self.status, 1); row.addWidget(self.filter, 1)
-        lay = QVBoxLayout(self); lay.addLayout(top); lay.addLayout(row); lay.addWidget(self.info)
+        lay = QVBoxLayout(self); lay.addLayout(top); lay.addLayout(row); lay.addWidget(self.info); lay.addWidget(self.legend)
         lay.addWidget(self.table, 1)
 
         session.operation_recorded.connect(self.reload)
@@ -72,6 +76,10 @@ class HistoryPage(ConnectedSection):
                     item = QTableWidgetItem(r.get(key, ""))
                     if key == "resultado" and r.get(key) in self.COLORS:
                         item.setForeground(QColor(self.COLORS[r[key]]))
+                    elif key in ("ejecutada", "verificada"):
+                        yes = r.get(key) == "sí"
+                        item.setText("✔ sí" if yes else "✖ no")
+                        item.setForeground(QColor(PALETTE["ok"] if yes else PALETTE["muted"]))
                 self.table.setItem(i, c, item)
         self.table.resizeColumnsToContents()
         for c in (7, 8, 9):

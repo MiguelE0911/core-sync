@@ -121,7 +121,9 @@ class ConnectivityTab(ConnectedSection):
                            f"Método: {t['metodo']}")
         s = d["ssh"]
         self.l_ssh.setText("No hay sesión activa (no se probó)." if not s else
-                           (f"Responde {s['equipo']} en {s['ms']} ms" if s["ok"] else f"Sin respuesta: {s['error']}")
+                           (f"Sesión SSH activa · {s['equipo']} contesta por PowerShell en {s['ms']} ms "
+                            "(el tiempo incluye arrancar PowerShell en BOSGAME)" if s["ok"]
+                            else f"Sin respuesta: {s['error']}")
                            + (f"\nMétodo: {s['metodo']}" if s else ""))
         reps = i["respuestas"]
         self.table.setRowCount(len(reps))

@@ -64,10 +64,16 @@ Get-NetFirewallRule -Name *OpenSSH* | Select Name, Enabled
 2. Completa los **parámetros del laboratorio** que entrega el docente: carpeta base, rango TCP autorizado, servicio y puerto de práctica, servicios a consultar. Nada de esto está fijado en el código.
 3. Completa **Estudiante** (nombre, grupo, identificador). La carpeta personal será `<carpeta base>\<identificador>`.
 4. **Guardar configuración** → queda registrada como acción 1 (se relee y se comprueba).
-5. **Conectar** (acción 3). La primera vez se muestra la huella SHA-256 del servidor: compárala con la de BOSGAME antes de aceptarla. Si el equipo responde con otro nombre, CoreSync lo advierte.
-6. **Preparar carpeta personal** (acción 4) y **Registrar identificación** (acción 2) → crea `Archivos, Respaldos, Restaurados, Evidencias, Informes, Temporales`, `actividad.csv` e `identificacion.txt`.
+5. **Probar conexión** (opcional, acción 3): comprueba por etapas dirección, puerto TCP, SSH y huella, usuario y contraseña, PowerShell remoto (nombre del equipo y privilegios) y carpeta base, **sin abrir sesión** y con los datos del formulario aunque no estén guardados. Cada etapa indica qué corregir.
+6. **Conectar** (acción 3). La primera vez se muestra la huella SHA-256 del servidor: compárala con la de BOSGAME antes de aceptarla. Si el equipo responde con otro nombre, CoreSync lo advierte.
+7. **Preparar carpeta personal** (acción 4) y **Registrar identificación** (acción 2) → crea `Archivos, Respaldos, Restaurados, Evidencias, Informes, Temporales`, `actividad.csv` e `identificacion.txt`.
 
 La cabecera muestra siempre estudiante, equipo, IP, sesión y estado de conexión antes de cualquier operación.
+
+**Avisos y esperas**
+- Mientras una consulta u operación está en curso, una **barra de carga** bajo la cabecera muestra qué se hace y cuántos segundos lleva.
+- **Espera de comandos** (Conexión y estudiante): tiempo mínimo que CoreSync espera la respuesta de cada comando en BOSGAME (60 s por defecto). Si se agota, aparece un aviso con **«Reintentar con más tiempo»** (duplica la espera). En operaciones que modifican BOSGAME, el aviso recuerda comprobar el estado antes de repetir.
+- Si la sesión se cae, aparece un **banner** «Se perdió la sesión con BOSGAME» con el botón **Reconectar**; las operaciones pendientes de sincronizar no se pierden.
 
 ## 5. Funciones
 
@@ -94,7 +100,7 @@ Estado de BOSGAME (equipo, dirección, usuario y si es administrador, sistema, P
 - **Red (10)**: interfaces, IP, máscara/prefijo, MAC, puerta de enlace, DNS y DHCP; marca la interfaz por la que llega la sesión.
 - **Conectividad (11)**: ICMP, prueba TCP al puerto SSH y, con sesión, un comando por SSH; cada uno con su método y tiempo. **Un ping sin respuesta no significa que BOSGAME esté apagado** (el firewall puede filtrar ICMP).
 - **Puertos TCP (12)**: examina **solo** el rango autorizado. *Aceptado* = completó la conexión; *rechazado* = BOSGAME respondió con RST; *indeterminado* = sin respuesta (no prueba nada). Con sesión se contrasta con los puertos en escucha dentro de BOSGAME.
-- **Servicios (13, 14)**: estado real de los servicios configurados (nunca se deduce por el puerto). Iniciar, detener y reiniciar **solo** el servicio de práctica autorizado; se comprueba el estado posterior y se indica qué operaciones se demostraron.
+- **Servicios (13, 14)**: estado real de los servicios elegidos (nunca se deduce por el puerto). **«Elegir servicios…»** muestra todos los servicios de BOSGAME con buscador y casillas (también se puede añadir uno por nombre). Iniciar, detener y reiniciar **solo** el servicio de práctica autorizado; se comprueba el estado posterior y se indica qué operaciones se demostraron.
 
 ### 5.4 Puerto de práctica (acción 15)
 ![Puerto de práctica](capturas/05_puerto_practica.png)
@@ -158,6 +164,9 @@ Autor, versión, propósito, compatibilidad, identidad visual y créditos con li
 | «La huella del equipo cambió» | BOSGAME reinstalado o equipo distinto | Verifícalo con el docente; si es legítimo, borra la línea de `%APPDATA%\CoreSync\known_hosts` |
 | «El equipo responde como …» | La IP apunta a otro equipo | Corrige la IP antes de operar |
 | «… requiere una cuenta administradora» | Usuario sin privilegios | Usa una cuenta del grupo Administradores de BOSGAME |
+| «El comando superó N s sin terminar» | BOSGAME lento u ocupado (PowerShell tarda en arrancar) | Pulsa «Reintentar con más tiempo» o sube «Espera de comandos» en Conexión y estudiante |
+| «Se perdió la sesión con BOSGAME» | Red caída, equipo reiniciado o `sshd` detenido | Pulsa «Reconectar» en el banner; usa «Probar conexión» para ver en qué etapa falla |
+| «El PID N ya no existe» (acción 15, opción 4) | El servicio se detuvo o reinició y cambió de PID | Pulsa «Detectar PID» y vuelve a ver la instrucción |
 | Puerto «indeterminado» | El firewall descarta paquetes | No prueba cierre ni apertura; contrástalo con la sesión SSH (columna «Escucha en BOSGAME») |
 | «El puerto volvió a abrirse con el PID …» | El servicio reinicia el proceso | Detén el servicio de práctica (opción 3) |
 | «Ya existe … No se sobrescribió» | Nombre existente | Acepta sobrescribir o cambia el nombre |

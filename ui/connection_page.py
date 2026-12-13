@@ -132,7 +132,7 @@ class ConnectionPage(QWidget):
         self.console.setMinimumHeight(100); self.console.setMaximumHeight(150)
 
         for f in (f1, f2):
-            f.setVerticalSpacing(12)
+            f.setVerticalSpacing(8)
             f.setHorizontalSpacing(16)
             f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
             f.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)

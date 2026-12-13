@@ -46,7 +46,7 @@ En VirtualBox → *Nueva*:
 | Red → Adaptador 1 | **Adaptador puente** sobre la interfaz activa (`ip -br a`). En *Avanzadas*, modo promiscuo: *Permitir todo* |
 | Almacenamiento | ISO montada en la unidad óptica |
 
-En la instalación de Windows: *No tengo clave de producto* → instalación personalizada → cuenta **local** (p. ej. `labadmin`) con contraseña **no vacía** (SSH no admite contraseñas vacías). La primera cuenta es administradora, necesaria para las acciones 14 y 15.
+En la instalación de Windows: *No tengo clave de producto* → instalación personalizada → cuenta **local** (p. ej. `bosgame`) con contraseña **no vacía** (SSH no admite contraseñas vacías). La primera cuenta es administradora, necesaria para las acciones 14 y 15.
 
 ## C. Convertir la VM en BOSGAME (PowerShell como administrador, dentro de la VM)
 
@@ -80,12 +80,12 @@ Opcional, para ensayar casos del enunciado:
 1. Comprobar la red y SSH:
    ```powershell
    Test-NetConnection <IP-VM> -Port 22      # TcpTestSucceeded : True
-   ssh labadmin@<IP-VM>                     # acepta la huella
+   ssh bosgame@<IP-VM>                     # acepta la huella
    ```
 2. Instalar el servicio de práctica en la VM, sin escribir nada en ella:
    ```powershell
-   scp docs\practica\servicio_practica.ps1 labadmin@<IP-VM>:C:/Users/labadmin/
-   ssh labadmin@<IP-VM> "powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\labadmin\servicio_practica.ps1 -Accion Instalar -Puerto 8005"
+   scp docs\practica\servicio_practica.ps1 bosgame@<IP-VM>:C:/Users/bosgame/
+   ssh bosgame@<IP-VM> "powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\bosgame\servicio_practica.ps1 -Accion Instalar -Puerto 8005"
    ```
    Para ensayar el reinicio automático (acción 15, opción 4): `-Accion Desinstalar` y luego `-Accion Instalar -Puerto 8005 -AutoReinicio`. `-Accion Estado` muestra PID, puerto y firewall.
 3. Abrir CoreSync (`.venv\Scripts\python main.py` o `dist\CoreSync-1.0.0-win64.exe`) y completar **Conexión y estudiante**:
@@ -93,7 +93,7 @@ Opcional, para ensayar casos del enunciado:
    | Campo | Valor |
    |---|---|
    | Nombre esperado / IP / puerto | `BOSGAME` / IP de la VM / `22` |
-   | Usuario / contraseña | `labadmin` / la elegida |
+   | Usuario / contraseña | `bosgame` / la elegida |
    | Carpeta base | `C:\Laboratorio` (la acción 4 la crea) |
    | Rango TCP | `8000`–`8010` |
    | Servicio y puerto de práctica | `CoreSyncPractica` / `8005` |
@@ -135,6 +135,9 @@ Contrasta cada resultado con el estado real de la VM (Explorador, `services.msc`
   ```
   Todo lo demás se hace desde la laptop Windows por SSH.
 - En la VM: *Configuración → Rendimiento → Ajustar para obtener el mejor rendimiento*.
+- **Mide antes de optimizar.** Cada acción de CoreSync arranca un PowerShell nuevo en la VM y con 2 GB de RAM eso puede tardar 10–20 s (de ahí los avisos de «el comando superó N s»). Copia y ejecuta `docs/practica/medir_rendimiento.ps1` por SSH: si «Arranque vacío» supera ~3 s, el cuello es la VM, no las consultas. Solo en la VM de pruebas puedes excluir PowerShell de Defender (`Add-MpPreference -ExclusionProcess 'powershell.exe'`, como administrador) y subir **Espera de comandos** en CoreSync a 120–180 s.
+- **Zona horaria:** pon la VM en la misma que el cliente (`Set-TimeZone -Id "SA Pacific Standard Time"`). Si no, las evidencias muestran la hora de la VM con otro desfase que el historial.
+- El servicio de práctica se instala con inicio *Manual*: **tras reiniciar la VM queda detenido**; inícialo con `Start-Service CoreSyncPractica` o desde la acción 14.
 - Toma una **instantánea** de VirtualBox con OpenSSH ya listo («OpenSSH listo») para volver al estado limpio tras las pruebas destructivas.
 - La evaluación dura 90 días; el aviso «Windows no está activado» no afecta a las pruebas.
 
@@ -145,7 +148,7 @@ Contrasta cada resultado con el estado real de la VM (Explorador, `services.msc`
 | La VM tiene IP `10.0.2.x` | Está en NAT: revisa que sea *Adaptador puente* y la interfaz correcta |
 | El puente por Wi-Fi no funciona | El router bloquea el modo puente: usa cable o el hotspot del teléfono para ambas laptops |
 | `Test-NetConnection` falla con `sshd` en marcha | Perfil de red *Público* o regla de firewall deshabilitada: repite la sección C |
-| «Autenticación rechazada» | Contraseña vacía o usuario con `equipo\usuario`: prueba solo `labadmin` |
+| «Autenticación rechazada» | Contraseña vacía o usuario con `equipo\usuario`: prueba solo el nombre de la cuenta (`bosgame`) |
 | «La huella del equipo cambió» | VM recreada con la misma IP: borra esa línea de `%APPDATA%\CoreSync\known_hosts` |
 | «El equipo responde como …» | La VM no se renombró a `BOSGAME` |
 | VM muy lenta o la Mint se congela | Cierra otras aplicaciones, baja a 1 CPU o prueba con 2560 MB |
