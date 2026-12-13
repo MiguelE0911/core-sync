@@ -137,3 +137,25 @@ def test_cycle_ready_only_when_everything_passes():
     # Una nueva instrucción invalida el cierre y la evidencia anteriores.
     c.add(op("Puerto de práctica · 4", opcion=4))
     assert not c.can_restore()
+
+
+def test_stale_pid_message_names_current_owner(tmp_path, local_ps, listener):
+    """Opción 4 con un PID que ya no existe: el mensaje dice quién ocupa ahora el puerto."""
+    proc, port = listener
+    s = make_session(tmp_path, local_ps, port)
+    dead = subprocess.Popen([PYTHON, "-c", "pass"])
+    dead.wait(10)
+    bad = port_lab.run_option(s, 4, pid=dead.pid)
+    assert bad.error and "ya no existe" in bad.error and str(proc.pid) in bad.error
+    assert proc.poll() is None                              # el proceso real no se tocó
+
+
+def test_detect_practice_pid_from_each_source(tmp_path, local_ps, listener):
+    proc, port = listener
+    s = make_session(tmp_path, local_ps, port)
+    assert port_lab.detect_practice_pid(port_lab.run_option(s, 1), port) == proc.pid
+    from ops import network
+    assert port_lab.detect_practice_pid(network.scan_ports(s), port) == proc.pid
+    assert port_lab.detect_practice_pid(port_lab.initial_state(s), port) == proc.pid
+    assert port_lab.detect_practice_pid(OpResult(15, "x", error="fallo"), port) is None
+    assert port_lab.detect_practice_pid(port_lab.run_option(s, 1), None) is None

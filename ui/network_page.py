@@ -15,7 +15,8 @@ from core.units import or_na
 from ops import network, port_lab, services
 from ui import dialogs
 from ui.theme import PALETTE
-from ui.widgets import ConnectedSection, NumItem, make_table
+from ui.service_picker import ServicePicker
+from ui.widgets import ConnectedSection, NumItem, bind_selection, make_table, selection_label
 
 STATE_COLORS = {netprobe.ACCEPTED: PALETTE["ok"], netprobe.REFUSED: PALETTE["muted"], netprobe.UNKNOWN: PALETTE["warn"]}
 STATE_TEXT = {netprobe.ACCEPTED: "● Aceptado", netprobe.REFUSED: "○ Rechazado", netprobe.UNKNOWN: "▲ Indeterminado"}
@@ -193,9 +194,15 @@ class ServicesTab(ConnectedSection):
         super().__init__(session)
         btn = QPushButton("Consultar servicios")
         btn.clicked.connect(self.query)
-        self.remote_buttons.append(btn)
+        self.btn_pick = QPushButton("Elegir servicios…")
+        self.btn_pick.setToolTip("Elige libremente qué servicios consultar entre todos los de BOSGAME.")
+        self.btn_pick.clicked.connect(self.pick)
+        self.remote_buttons += [btn, self.btn_pick]
         self.summary = QLabel(); self.summary.setObjectName("muted"); self.summary.setWordWrap(True)
+        self.chosen = QLabel(); self.chosen.setObjectName("muted"); self.chosen.setWordWrap(True)
         self.table = make_table(self.HEAD)
+        self.selected = selection_label()
+        bind_selection(self.table, self.selected, self._describe_row)
 
         self.g_manage = QGroupBox()
         self.btn_start, self.btn_stop, self.btn_restart = (QPushButton(t) for t in ("Iniciar", "Detener", "Reiniciar"))
@@ -213,15 +220,25 @@ class ServicesTab(ConnectedSection):
         row.addWidget(self.demo, 1)
         ml.addLayout(row); ml.addWidget(self.log)
 
-        top = QHBoxLayout(); top.addWidget(btn); top.addWidget(self.status, 1)
-        lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(self.summary); lay.addWidget(self.table, 1)
+        top = QHBoxLayout(); top.addWidget(btn); top.addWidget(self.btn_pick); top.addWidget(self.status, 1)
+        lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(self.chosen); lay.addWidget(self.summary)
+        lay.addWidget(self.table, 1); lay.addWidget(self.selected)
         lay.addWidget(self.g_manage)
         session.config_changed.connect(self._update_service)
         self._update_service()
         self._update_demo()
         self._on_connection()
 
+    def _describe_row(self, row: int) -> str | None:
+        item = self.table.item(row, 0)
+        state = self.table.item(row, 2)
+        return f"{item.text().replace('  (práctica)', '')} · {state.text()}" if item and state else None
+
     def _update_service(self) -> None:
+        names = self.session.config.lab.services_to_query
+        self.chosen.setText("Servicios a consultar: " + (", ".join(names) if names else
+                                                         "ninguno. Usa «Elegir servicios…».")
+                            + " (el servicio de práctica siempre se incluye).")
         name = self.session.config.lab.practice_service
         self.g_manage.setTitle(f"Acción 14 · Servicio de práctica autorizado: {name or '(sin definir)'}")
         self.g_manage.setEnabled(bool(name))
@@ -233,6 +250,19 @@ class ServicesTab(ConnectedSection):
 
     def query(self) -> None:
         self.launch(services.query_services, on_done=self.show)
+
+    def pick(self) -> None:
+        self.launch(services.list_all, on_done=self._open_picker, busy_text="Leyendo la lista de servicios de BOSGAME…")
+
+    def _open_picker(self, op: OpResult) -> None:
+        dlg = ServicePicker(self, op.data, self.session.config.lab.services_to_query)
+        if not dlg.exec():
+            return
+        cfg = self.session.config.model_copy(deep=True)
+        cfg.lab.services_to_query = dlg.selected_names()
+        cfg.save()
+        self.session.set_config(cfg)
+        self.query()
 
     def show(self, op: OpResult) -> None:
         self.summary.setText(op.message + " Estado leído del Administrador de servicios (no se deduce por el puerto).")
@@ -318,18 +348,26 @@ class PortLabTab(ConnectedSection):
             self.option.addItem(f"{n} · {label}", n)
         self.pid = QSpinBox(); self.pid.setRange(0, 2_147_483_647); self.pid.setSpecialValueText("(sin PID)")
         self.name = QLineEdit(); self.name.setPlaceholderText("Nombre de proceso o servicio (opción 2)")
+        self.btn_detect = QPushButton("Detectar PID")
+        self.btn_detect.setToolTip("Busca qué PID escucha ahora en el puerto de práctica (opción 1) y lo escribe en PID.")
+        self.btn_detect.clicked.connect(lambda: self._run(port_lab.run_option, 1, None, None, track=True,
+                                                          busy="Buscando el PID del puerto de práctica…"))
+        self.pid_hint = QLabel(); self.pid_hint.setObjectName("muted"); self.pid_hint.setWordWrap(True)
+        self.detected_pid: int | None = None
         self.btn_preview = QPushButton("Ver instrucción")
         self.btn_exec = QPushButton("Ejecutar instrucción mostrada")
         self.btn_preview.clicked.connect(self._preview)
         self.btn_exec.clicked.connect(self._execute)
-        self.remote_buttons += [self.btn_exec]
+        self.remote_buttons += [self.btn_exec, self.btn_detect]
         self.local_buttons.append(self.btn_preview)
         for w in (self.option.currentIndexChanged, self.pid.valueChanged, self.name.textChanged):
             w.connect(self._invalidate_preview)
         g_menu = QGroupBox("Menú de instrucciones (la aplicación no elige la solución)")
         mf = QFormLayout(g_menu)
         mf.addRow("Instrucción", self.option)
-        mf.addRow("PID", self.pid)
+        pid_row = QHBoxLayout(); pid_row.addWidget(self.pid, 1); pid_row.addWidget(self.btn_detect)
+        mf.addRow("PID", pid_row)
+        mf.addRow("", self.pid_hint)
         mf.addRow("Nombre", self.name)
         mb = QHBoxLayout(); mb.addWidget(self.btn_preview); mb.addWidget(self.btn_exec); mb.addStretch()
         mf.addRow(mb)
@@ -413,6 +451,9 @@ class PortLabTab(ConnectedSection):
         self._previewed = self._current()
         extra = ("\n(después se comprobarán servicio activo, puerto accesible y SSH, y se guardará la evidencia)"
                  if opt == 5 else "")
+        if opt == 4 and self.detected_pid and pid != self.detected_pid:
+            extra += (f"\n⚠ El PID {pid} no coincide con el último PID detectado en el puerto de práctica "
+                      f"({self.detected_pid}). Pulsa «Detectar PID» si el servicio se reinició.")
         self._write(f"> Instrucción {opt} · {port_lab.MENU[opt]} — se ejecutará exactamente:\n{body.strip()}{extra}")
         self._on_connection()
 
@@ -452,8 +493,23 @@ class PortLabTab(ConnectedSection):
         """track=True: la operación devuelta se añade al ciclo (las funciones *_step ya lo hacen)."""
         self.launch(fn, *args, on_done=lambda r: self._done(r, track), busy_text=busy, always=True)
 
+    def _detect_pid(self, ops: list[OpResult]) -> None:
+        port = self.session.config.lab.practice_port
+        for op in ops:
+            pid = port_lab.detect_practice_pid(op, port)
+            if pid:
+                self.detected_pid = pid
+                if self.pid.value() != pid:
+                    self.pid.setValue(pid)
+                self.pid_hint.setText(f"PID detectado en el puerto {port}: {pid} (escrito en el campo PID).")
+                return
+            if op.executed and not op.error and (op.params.get("opcion") == 1 or op.action == 12):
+                self.detected_pid = None
+                self.pid_hint.setText(f"Ningún proceso escucha ahora en el puerto {port}.")
+
     def _done(self, result, track: bool) -> None:
         ops = result if isinstance(result, list) else [result]
+        self._detect_pid(ops)
         for op in ops:
             if track:
                 self.cycle.add(op)

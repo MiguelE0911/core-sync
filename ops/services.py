@@ -30,11 +30,17 @@ def validate_service_name(name: str) -> str:
 
 # -- Acción 13 ------------------------------------------------------------------
 def _query_body(names: list[str]) -> str:
+    """Una sola lectura del Administrador de servicios y una de WMI (antes: dos consultas por servicio)."""
     return f"""
-@(foreach ($n in {ps_str_array(names)}) {{
-    $s = Get-Service -Name $n -ErrorAction SilentlyContinue
+$nombres = {ps_str_array(names)}
+$svc = @{{}}
+Get-Service -ErrorAction SilentlyContinue | ForEach-Object {{ $svc[$_.Name.ToLower()] = $_ }}
+$wmi = @{{}}
+Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | ForEach-Object {{ $wmi[$_.Name.ToLower()] = $_ }}
+@(foreach ($n in $nombres) {{
+    $s = $svc[$n.ToLower()]
     if (-not $s) {{ [pscustomobject]@{{ nombre = $n; existe = $false }}; continue }}
-    $w = Get-CimInstance Win32_Service -Filter "Name='$($s.Name)'" -ErrorAction SilentlyContinue
+    $w = $wmi[$s.Name.ToLower()]
     [pscustomobject]@{{
         nombre  = $s.Name
         existe  = $true
@@ -47,6 +53,23 @@ def _query_body(names: list[str]) -> str:
     }}
 }})
 """
+
+
+_LIST_ALL = r"""
+@(Get-Service -ErrorAction SilentlyContinue | Sort-Object DisplayName | ForEach-Object {
+    [pscustomobject]@{ nombre = $_.Name; mostrar = $_.DisplayName; estado = [string]$_.Status; inicio = [string]$_.StartType }
+})
+"""
+
+
+def list_all(session: Session) -> OpResult:
+    """Todos los servicios de BOSGAME (para elegir cuáles consultar). Consulta auxiliar: no se registra."""
+    op = OpResult(13, "Listar servicios de BOSGAME", params={"fuente": "Get-Service"})
+    if run_body(session, op, _LIST_ALL):
+        op.data = as_list(op.data)
+        op.verified = bool(op.data)
+        op.message = f"{len(op.data)} servicio(s) en BOSGAME."
+    return op.finish()
 
 
 def query_services(session: Session) -> OpResult:

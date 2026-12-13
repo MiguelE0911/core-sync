@@ -163,6 +163,7 @@ class ConnectionPage(QWidget):
         self.load_from(session.config)
         session.connection_changed.connect(self._on_connection_changed)
         session.config_changed.connect(self._refresh_buttons)
+        session.config_changed.connect(self._sync_services)
         self._refresh_buttons()
 
     # -- formulario <-> configuración ------------------------------------------
@@ -249,6 +250,11 @@ class ConnectionPage(QWidget):
             return
         self.log(f"Conectando a {c.address}:{c.port} como {c.username}…\n")
         self._start(workspace.connect, self.session, pwd, on_fail=lambda e: self._connect_failed(e, pwd))
+
+    def _sync_services(self) -> None:
+        names = ", ".join(self.session.config.lab.services_to_query)
+        if self.services.text().replace(" ", "") != names.replace(" ", ""):
+            self.services.setText(names)
 
     # -- probar conexión (acción 3, sin abrir sesión) ---------------------------------
     STAGE_STYLE = {"ok": ("✔ Correcto", PALETTE["ok"]), "aviso": ("▲ Aviso", PALETTE["warn"]),

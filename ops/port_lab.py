@@ -106,8 +106,12 @@ for ($k = 0; $k -lt 10 -and $cur; $k++) {{
     if ($cur) {{ $protegidos += [int]$cur }}
 }}
 if ($protegidos -contains $id) {{ throw "El PID $id pertenece a sshd o a la sesión remota; no se termina." }}
+$actual = if ($owners.Count) {{ "el puerto $port lo ocupa ahora el PID " + ($owners -join ', ') }} else {{ "ningún proceso escucha ahora en el puerto $port" }}
+if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) {{
+    throw "El PID $id ya no existe (¿se detuvo o reinició el servicio?); $actual. Usa 'Detectar PID' y vuelve a intentarlo."
+}}
 if (-not ($owners -contains $id) -and -not ($svcPid -gt 0 -and $svcPid -eq $id)) {{
-    throw "El PID $id no escucha en el puerto de práctica $port ni es el proceso del servicio de práctica; no se termina."
+    throw "El PID $id no escucha en el puerto de práctica $port ni es el proceso del servicio de práctica; $actual. No se termina."
 }}
 $p = Get-Process -Id $id
 $nombre = $p.ProcessName
@@ -142,6 +146,32 @@ def build_template(option: int, session: Session, pid: int | None = None, name: 
     if option == 5:
         return template_5(lab.practice_service)
     raise LabConfigError(f"Opción de menú no válida: {option}")
+
+
+def detect_practice_pid(op: OpResult, practice_port: int | None) -> int | None:
+    """PID que escucha en el puerto de práctica según la salida de una operación (opción 1, acción 12, estado, cierre)."""
+    if not practice_port or not op.executed or op.error:
+        return None
+    d = op.data
+    rows: list[dict] = []
+    if op.action == 15 and op.params.get("opcion") == 1 and isinstance(d, list):
+        rows = [{"pid": r.get("pid")} for r in d if r.get("puerto") == practice_port]
+    elif op.action == 12 and isinstance(d, dict):
+        for p in d.get("puertos", []):
+            if p.get("port") == practice_port and p.get("pid"):
+                rows += [{"pid": x.strip()} for x in str(p["pid"]).split(",")]
+    elif op.action == 15 and isinstance(d, dict) and isinstance(d.get("practica"), dict):
+        rows = d["practica"].get("escuchas") or []
+    elif op.action == 15 and isinstance(d, dict) and d.get("lecturas"):
+        rows = d["lecturas"][-1].get("escuchas") or []
+    for r in rows:
+        try:
+            pid = int(r.get("pid"))
+        except (TypeError, ValueError):
+            continue
+        if pid > 4:
+            return pid
+    return None
 
 
 def run_option(session: Session, option: int, pid: int | None = None, name: str | None = None) -> OpResult:
