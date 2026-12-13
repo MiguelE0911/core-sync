@@ -17,6 +17,7 @@
 | [Licencias de terceros](docs/LICENCIAS_TERCEROS.md) | Componentes, versiones y licencias |
 | [Uso de IA](docs/USO_IA.md) | Plantilla del registro exigido por el enunciado |
 | [Plan](docs/PLAN.md) | Arquitectura y mapeo de las 25 acciones |
+| [Banco de pruebas](docs/PRUEBAS_LAB.md) | VM Windows «BOSGAME» en una laptop Linux Mint para probar sin la mini PC |
 
 ## Ejecutable para Windows
 ```powershell
