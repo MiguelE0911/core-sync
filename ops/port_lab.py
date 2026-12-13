@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from app.session import Session
 from core import netprobe
 from core.result import OpResult
-from remote.backend import RemoteError
+from remote.backend import RemoteError, RemoteTimeout
 from remote.ps import as_list, ps_int, ps_str
 from ops import evidence, network, services
 from ops.common import run_body
@@ -225,7 +225,7 @@ class Check:
 
 
 def _snapshot(session: Session, port: int, service: str) -> dict:
-    res = session.backend.run_ps(_snapshot_body(port, service), timeout_s=60)
+    res = session.run_ps(_snapshot_body(port, service), timeout_s=60)
     if not res.ok:
         raise RemoteError(f"No se pudo consultar BOSGAME: {res.error}")
     d = res.data or {}
@@ -252,6 +252,7 @@ def check_closure(session: Session, recheck_s: float = RECHECK_S, known_pids: se
         probe2 = netprobe.tcp_probe(c.address, lab.practice_port, lab.tcp_timeout_s)
     except RemoteError as e:
         op.error = str(e)
+        op.timed_out = isinstance(e, RemoteTimeout)
         return session.record(op)
     op.executed = True
     pids1 = {x["pid"] for x in first["escuchas"]}
@@ -297,11 +298,12 @@ def check_restore(session: Session) -> OpResult:
         snap = _snapshot(session, lab.practice_port, lab.practice_service)
     except RemoteError as e:
         op.error = str(e)
+        op.timed_out = isinstance(e, RemoteTimeout)
         return session.record(op)
     op.executed = True
     probe = netprobe.tcp_probe(c.address, lab.practice_port, lab.tcp_timeout_s)
     try:
-        ctl = session.backend.run_ps("$env:COMPUTERNAME", timeout_s=30)
+        ctl = session.run_ps("$env:COMPUTERNAME", timeout_s=30)
         ssh_ok, ssh_detail = ctl.ok, (f"responde {ctl.data} en {ctl.duration_s * 1000:.0f} ms" if ctl.ok else ctl.error)
     except RemoteError as e:
         ssh_ok, ssh_detail = False, str(e)
@@ -335,12 +337,13 @@ def initial_state(session: Session) -> OpResult:
             + "\n# y el estado del servicio de práctica:\n" + _snapshot_body(lab.practice_port, lab.practice_service).strip())
     op.command = body
     try:
-        res = session.backend.run_ps(network.listeners_body(lab.tcp_range_start, lab.tcp_range_end), timeout_s=60)
+        res = session.run_ps(network.listeners_body(lab.tcp_range_start, lab.tcp_range_end), timeout_s=60)
         if not res.ok:
             raise RemoteError(res.error)
         snap = _snapshot(session, lab.practice_port, lab.practice_service)
     except RemoteError as e:
         op.error = str(e)
+        op.timed_out = isinstance(e, RemoteTimeout)
         return session.record(op)
     op.executed = True
     listeners = as_list(res.data)

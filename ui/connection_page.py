@@ -4,7 +4,7 @@ from __future__ import annotations
 from pydantic import ValidationError
 from PySide6.QtWidgets import (
     QCheckBox, QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
-    QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
+    QInputDialog, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
 
@@ -16,6 +16,7 @@ from core.paths import PathValidationError, personal_root
 from core.result import OpResult
 from ops import workspace
 from remote.backend import UnknownHostKey
+from ui import dialogs
 from ui.workers import run_async
 
 
@@ -46,6 +47,10 @@ class ConnectionPage(QWidget):
         self.password.setPlaceholderText("Se toma del Administrador de credenciales si está guardada")
         self.remember = QCheckBox("Guardar contraseña en el Administrador de credenciales de Windows")
         self.timeout = QDoubleSpinBox(); self.timeout.setRange(1, 120); self.timeout.setSuffix(" s")
+        self.cmd_timeout = QDoubleSpinBox(); self.cmd_timeout.setRange(10, 600); self.cmd_timeout.setSingleStep(10)
+        self.cmd_timeout.setSuffix(" s")
+        self.cmd_timeout.setToolTip("Tiempo mínimo que se espera la respuesta de cada comando en BOSGAME. "
+                                    "Súbelo si el equipo es lento; al agotarse se ofrece reintentar con el doble.")
         g1 = QGroupBox("Equipo remoto (BOSGAME)")
         f1 = QFormLayout(g1)
         f1.addRow("Nombre esperado", self.host_name)
@@ -54,7 +59,8 @@ class ConnectionPage(QWidget):
         f1.addRow("Usuario", self.username)
         f1.addRow("Contraseña", self.password)
         f1.addRow("", self.remember)
-        f1.addRow("Tiempo de espera", self.timeout)
+        f1.addRow("Espera de conexión", self.timeout)
+        f1.addRow("Espera de comandos", self.cmd_timeout)
 
         # -- Parámetros del laboratorio --
         self.base_path = QLineEdit()
@@ -120,7 +126,7 @@ class ConnectionPage(QWidget):
             f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
             f.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
         self.root_preview.setWordWrap(True)
-        for spin in (self.port, self.timeout, self.range_start, self.range_end, self.practice_port, self.cpu_interval,
+        for spin in (self.port, self.timeout, self.cmd_timeout, self.range_start, self.range_end, self.practice_port, self.cpu_interval,
                      self.tcp_timeout, self.ping_count):
             spin.setMinimumWidth(110)
             spin.setMaximumWidth(150)
@@ -152,6 +158,7 @@ class ConnectionPage(QWidget):
         c, l, s = cfg.connection, cfg.lab, cfg.student
         self.host_name.setText(c.host_name); self.address.setText(c.address); self.port.setValue(c.port)
         self.username.setText(c.username); self.timeout.setValue(c.timeout_s)
+        self.cmd_timeout.setValue(c.command_timeout_s)
         self.base_path.setText(l.base_path); self.range_start.setValue(l.tcp_range_start); self.range_end.setValue(l.tcp_range_end)
         self.practice_service.setText(l.practice_service); self.practice_port.setValue(l.practice_port or 0)
         self.services.setText(", ".join(l.services_to_query)); self.cpu_interval.setValue(l.cpu_interval_s)
@@ -165,7 +172,8 @@ class ConnectionPage(QWidget):
         return AppConfig(
             connection=ConnectionConfig(
                 host_name=self.host_name.text().strip(), address=self.address.text(), port=self.port.value(),
-                username=self.username.text(), timeout_s=self.timeout.value()),
+                username=self.username.text(), timeout_s=self.timeout.value(),
+                command_timeout_s=self.cmd_timeout.value()),
             lab=LabConfig(
                 base_path=self.base_path.text(), tcp_range_start=self.range_start.value(),
                 tcp_range_end=self.range_end.value(), practice_service=self.practice_service.text(),
@@ -191,11 +199,10 @@ class ConnectionPage(QWidget):
             cfg = self.build_config()
         except ValidationError as e:
             msgs = [f"• {'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in e.errors()]
-            QMessageBox.warning(self, "Configuración no válida", "Corrige estos campos:\n\n" + "\n".join(msgs))
+            dialogs.warn(self, "Configuración no válida", "Corrige estos campos:", "\n".join(msgs))
             return False
         if self.session.connected and (cfg.connection != self.session.config.connection):
-            QMessageBox.information(self, "Conexión activa",
-                                    "Desconecta antes de cambiar los parámetros de acceso.")
+            dialogs.info(self, "Conexión activa", "Desconecta antes de cambiar los parámetros de acceso.")
             return False
         cfg.save()
         pwd = self.password.text()
@@ -221,25 +228,38 @@ class ConnectionPage(QWidget):
             return
         c = self.session.config.connection
         if not c.address or not c.username:
-            QMessageBox.warning(self, "Faltan datos", "Indica la IP o el nombre del equipo y el usuario.")
+            dialogs.warn(self, "Faltan datos", "Indica la IP o el nombre del equipo y el usuario.")
             return
         pwd = self.password.text() or load_password(c)
         if not pwd:
-            QMessageBox.warning(self, "Falta la contraseña",
-                                "Escribe la contraseña (o guárdala en el Administrador de credenciales).")
+            dialogs.warn(self, "Falta la contraseña",
+                         "Escribe la contraseña (o guárdala en el Administrador de credenciales).")
             return
         self.log(f"Conectando a {c.address}:{c.port} como {c.username}…\n")
+        self._start(workspace.connect, self.session, pwd, on_fail=lambda e: self._connect_failed(e, pwd))
+
+    def reconnect(self) -> None:
+        """Vuelve a abrir la sesión con los datos guardados (contraseña del formulario o de credenciales)."""
+        if self.session.connected or self._busy:
+            return
+        c = self.session.config.connection
+        pwd = self.password.text() or load_password(c)
+        if not pwd:
+            pwd, ok = QInputDialog.getText(self, "Reconectar", f"Contraseña de {c.username}@{c.address}:",
+                                           QLineEdit.EchoMode.Password)
+            if not ok or not pwd:
+                return
+        self.log(f"Reconectando a {c.address}:{c.port} como {c.username}…\n")
         self._start(workspace.connect, self.session, pwd, on_fail=lambda e: self._connect_failed(e, pwd))
 
     def _connect_failed(self, e: Exception, pwd: str) -> None:
         self._set_busy(False)
         if isinstance(e, UnknownHostKey):
-            answer = QMessageBox.question(
-                self, "Confirmar identidad del equipo",
-                f"Es la primera conexión a {e.address}.\n\nHuella {e.key_type}:\nSHA256:{e.fingerprint}\n\n"
-                "Compárala con la de BOSGAME. En BOSGAME ejecuta:\n"
-                "ssh-keygen -lf C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub\n\n¿Confías en este equipo?")
-            if answer == QMessageBox.StandardButton.Yes:
+            if dialogs.confirm(
+                    self, "Confirmar identidad del equipo", f"Es la primera conexión a {e.address}.",
+                    f"Huella {e.key_type}:\nSHA256:{e.fingerprint}\n\nCompárala con la de BOSGAME. En BOSGAME ejecuta:\n"
+                    "ssh-keygen -lf C:\\ProgramData\\ssh\\ssh_host_ed25519_key.pub\n\n¿Confías en este equipo?",
+                    accept="Confiar y conectar", reject="No confiar"):
                 c = self.session.config.connection
                 self.session.backend.trust_host_key(c.address, c.port, e.key)  # type: ignore[attr-defined]
                 self.log("Huella guardada. Reintentando…\n")
@@ -272,7 +292,7 @@ class ConnectionPage(QWidget):
         self._set_busy(False)
         hint = getattr(e, "hint", "")
         self.log(f"Error: {e} {hint}\n")
-        QMessageBox.critical(self, "Operación fallida", f"{e}\n\n{hint}".strip())
+        dialogs.error(self, "Operación fallida", str(e), hint)
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy

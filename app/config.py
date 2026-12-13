@@ -35,6 +35,7 @@ class ConnectionConfig(BaseModel):
     port: int = 22
     username: str = ""
     timeout_s: float = 8.0
+    command_timeout_s: float = 60.0   # espera mínima de cada comando remoto
 
     @field_validator("address")
     @classmethod
@@ -71,6 +72,13 @@ class ConnectionConfig(BaseModel):
     def _timeout(cls, v: float) -> float:
         if not 1 <= v <= 120:
             raise ValueError("El tiempo de espera debe estar entre 1 y 120 s.")
+        return v
+
+    @field_validator("command_timeout_s")
+    @classmethod
+    def _cmd_timeout(cls, v: float) -> float:
+        if not 10 <= v <= 600:
+            raise ValueError("La espera de comandos debe estar entre 10 y 600 s.")
         return v
 
 

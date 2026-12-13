@@ -113,7 +113,7 @@ def download_revealed(session: Session, file_path: str, progress: Progress | Non
 
 def _original_state(session: Session, p: str) -> dict | str:
     try:
-        res = session.backend.run_ps(_ACCESS + PS_SHA256_FN + f"""
+        res = session.run_ps(_ACCESS + PS_SHA256_FN + f"""
 $i = Get-Revealed {ps_str(p)}
 if ($i.PSIsContainer) {{ throw "'$($i.FullName)' es una carpeta; selecciona un archivo." }}
 [pscustomobject]@{{ hash = Get-Sha256 $i.FullName; bytes = $i.Length; modificado = $i.LastWriteTime.ToString('o') }}

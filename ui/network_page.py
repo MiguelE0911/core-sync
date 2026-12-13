@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QComboBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+    QComboBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
     QPushButton, QSpinBox, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -13,6 +13,7 @@ from core import netprobe
 from core.result import OpResult
 from core.units import or_na
 from ops import network, port_lab, services
+from ui import dialogs
 from ui.theme import PALETTE
 from ui.widgets import ConnectedSection, NumItem, make_table
 
@@ -254,9 +255,9 @@ class ServicesTab(ConnectedSection):
 
     def manage(self, action: str) -> None:
         name = self.session.config.lab.practice_service
-        if action in ("stop", "restart") and QMessageBox.question(
-                self, "Confirmar", f"¿{services.ACTIONS[action][2]} el servicio {name} en BOSGAME?") \
-                != QMessageBox.StandardButton.Yes:
+        if action in ("stop", "restart") and not dialogs.confirm(
+                self, "Confirmar", f"¿{services.ACTIONS[action][2]} el servicio {name} en BOSGAME?",
+                accept=services.ACTIONS[action][2], reject="Cancelar", danger=True):
             return
         self.log.appendPlainText(f"> Instrucción a ejecutar:\n{services.service_body(name, action).strip()}\n")
         self.launch(services.manage_service, action, on_done=lambda op: self._managed(op, action),
@@ -419,9 +420,10 @@ class PortLabTab(ConnectedSection):
         opt, pid, name, *_ = self._current()
         if self._previewed != self._current():
             return
-        if opt == 4 and QMessageBox.question(self, "Confirmar", f"¿Terminar el proceso con PID {pid} en BOSGAME?\n"
-                                             "Solo se ejecutará si el PID es el del puerto o servicio de práctica.") \
-                != QMessageBox.StandardButton.Yes:
+        if opt == 4 and not dialogs.confirm(
+                self, "Confirmar", f"¿Terminar el proceso con PID {pid} en BOSGAME?",
+                "Solo se ejecutará si el PID es el del puerto o servicio de práctica.",
+                accept="Terminar proceso", reject="Cancelar", danger=True):
             return
         self._previewed = None
         if opt == 5:
@@ -434,14 +436,14 @@ class PortLabTab(ConnectedSection):
 
     def _restore(self) -> None:
         if not self.cycle.can_restore():
-            QMessageBox.information(self, "Restaurar", "Guarda primero la evidencia de corrección.")
+            dialogs.info(self, "Restaurar", "Guarda primero la evidencia de corrección.")
             return
         self._run(port_lab.restore_step, self.cycle, busy="Restaurando y comprobando…")
 
     def _reset(self) -> None:
-        if QMessageBox.question(self, "Nuevo ciclo", "¿Empezar un ciclo nuevo? El progreso actual se descarta "
-                                "(el historial y las evidencias ya guardadas se conservan).") \
-                == QMessageBox.StandardButton.Yes:
+        if dialogs.confirm(self, "Nuevo ciclo", "¿Empezar un ciclo nuevo?",
+                           "El progreso actual se descarta (el historial y las evidencias ya guardadas se conservan).",
+                           accept="Nuevo ciclo", reject="Cancelar"):
             self.cycle.reset()
             self.out.clear()
             self._refresh()

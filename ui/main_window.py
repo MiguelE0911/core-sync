@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMainWindow,
-    QProgressBar, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app import APP_NAME, APP_VERSION
@@ -23,7 +23,7 @@ from ui.monitor_page import MonitorPage
 from ui.network_page import NetworkPage
 from ui.widgets import hms
 from ui.theme import StatusBadge
-from ui.workers import run_async
+from ui.workers import busy, run_async
 
 RESOURCES = Path(__file__).resolve().parent.parent / "resources"
 
@@ -42,7 +42,10 @@ class Header(QWidget):
         self.session = session
         self.title = QLabel(); self.title.setObjectName("title")
         self.ctx = QLabel(); self.ctx.setObjectName("muted")
+        self.ctx.setWordWrap(True)
+        self.ctx.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.badge = StatusBadge()
+        self.badge.setMaximumWidth(340)
         left = QVBoxLayout(); left.addWidget(self.title); left.addWidget(self.ctx)
         lay = QHBoxLayout(self); lay.setContentsMargins(18, 10, 18, 10)
         lay.addLayout(left, 1); lay.addWidget(self.badge)
@@ -62,6 +65,54 @@ class Header(QWidget):
             self.badge.set_status("conectado", f"Conectado como {self.session.remote.user}")
         else:
             self.badge.set_status("desconectado", "Desconectado")
+
+
+class BusyBar(QWidget):
+    """Barra indeterminada bajo la cabecera: visible mientras haya consultas u operaciones en curso."""
+
+    def __init__(self):
+        super().__init__()
+        self.label = QLabel(); self.label.setObjectName("muted")
+        self.bar = QProgressBar(); self.bar.setObjectName("busy"); self.bar.setRange(0, 0); self.bar.setTextVisible(False)
+        lay = QHBoxLayout(self); lay.setContentsMargins(18, 4, 18, 4); lay.setSpacing(12)
+        lay.addWidget(self.label); lay.addWidget(self.bar, 1)
+        self.label.setMinimumWidth(0)
+        self.label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.timer = QTimer(self); self.timer.setInterval(500); self.timer.timeout.connect(self.refresh)
+        busy.changed.connect(self.refresh)
+        self.setVisible(False)
+
+    def refresh(self) -> None:
+        cur = busy.current()
+        if cur is None:
+            self.timer.stop()
+            self.setVisible(False)
+            return
+        label, secs = cur
+        extra = f" (+{busy.count - 1} más)" if busy.count > 1 else ""
+        self.label.setText(f"{label}{extra} · {secs:.0f} s")
+        if not self.timer.isActive():
+            self.timer.start()
+        self.setVisible(True)
+
+
+class ConnectionBanner(QWidget):
+    """Aviso persistente cuando la sesión con BOSGAME se cae."""
+
+    def __init__(self, session: Session, on_reconnect):
+        super().__init__()
+        self.setObjectName("banner")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.msg = QLabel("Se perdió la sesión con BOSGAME. Las operaciones remotas no están disponibles.")
+        self.msg.setWordWrap(True)
+        self.msg.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        btn = QPushButton("Reconectar"); btn.clicked.connect(on_reconnect)
+        close = QPushButton("Descartar"); close.setProperty("flat", True); close.clicked.connect(lambda: self.setVisible(False))
+        lay = QHBoxLayout(self); lay.setContentsMargins(18, 8, 18, 8)
+        lay.addWidget(self.msg, 1); lay.addWidget(btn); lay.addWidget(close)
+        session.connection_lost.connect(lambda: self.setVisible(True))
+        session.connection_changed.connect(lambda ok: self.setVisible(False) if ok else None)
+        self.setVisible(False)
 
 
 class DashboardPage(QWidget):
@@ -170,6 +221,7 @@ class MainWindow(QMainWindow):
         self.session = session
         self.setWindowTitle(f"{APP_NAME} — administración remota de BOSGAME")
         self.setWindowIcon(app_icon())
+        self.setMinimumSize(1000, 680)
         self.resize(1180, 780)
 
         self.header = Header(session)
@@ -178,9 +230,10 @@ class MainWindow(QMainWindow):
         self.nav.setTextElideMode(Qt.TextElideMode.ElideRight)
         self.stack = QStackedWidget()
         self.nav.setIconSize(QSize(20, 20))
+        self.connection_page = ConnectionPage(session)
         pages = [
             ("Panel principal", "panel", DashboardPage(session)),
-            ("Conexión y estudiante", "conexion", ConnectionPage(session)),
+            ("Conexión y estudiante", "conexion", self.connection_page),
             ("Monitoreo", "monitoreo", MonitorPage(session)),
             ("Red y servicios", "red", NetworkPage(session)),
             ("Archivos y mantenimiento", "archivos", FilesPage(session)),
@@ -195,6 +248,10 @@ class MainWindow(QMainWindow):
         content = QWidget(); content.setObjectName("content")
         cl = QVBoxLayout(content); cl.setContentsMargins(0, 0, 0, 0); cl.setSpacing(0)
         cl.addWidget(self.header)
+        self.banner = ConnectionBanner(session, self._reconnect)
+        self.busybar = BusyBar()
+        cl.addWidget(self.banner)
+        cl.addWidget(self.busybar)
         inner = QWidget(); il = QVBoxLayout(inner); il.setContentsMargins(16, 12, 16, 16); il.addWidget(self.stack)
         cl.addWidget(inner, 1)
 
@@ -214,6 +271,11 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         # Sin conexión configurada, se abre directamente en Conexión.
         self.nav.setCurrentRow(0 if session.config.connection.address else 1)
+        session.start_watchdog()
+
+    def _reconnect(self) -> None:
+        self.nav.setCurrentRow(1)
+        self.connection_page.reconnect()
 
     def _go(self, row: int) -> None:
         self.stack.setCurrentIndex(row)

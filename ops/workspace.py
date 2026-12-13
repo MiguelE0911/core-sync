@@ -61,7 +61,7 @@ def connect(session: Session, password: str) -> OpResult:
     try:
         session.backend.connect(ConnectParams(c.address, c.port, c.username, password, c.timeout_s))
         op.executed = True
-        res = session.backend.run_ps(_WHOAMI, timeout_s=30)
+        res = session.run_ps(_WHOAMI, timeout_s=30)
         if not res.ok:
             raise RemoteError(f"Conectado, pero PowerShell remoto falló: {res.error}")
         d = res.data or {}

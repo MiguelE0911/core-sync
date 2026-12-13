@@ -60,7 +60,7 @@ def upload_verified(session: Session, local: Path, folder: str, remote: str) -> 
     """Crea `folder` en BOSGAME, sube `local` por SFTP a `remote` y compara SHA-256 en ambos lados."""
     ev = Evidence(local_path=str(local), sha256=sha256_file(local))
     try:
-        res = session.backend.run_ps(PS_INSIDE_FN + f"""
+        res = session.run_ps(PS_INSIDE_FN + f"""
 $dir = Resolve-Inside {ps_str(session.personal_root)} {ps_str(folder)}
 New-Item -ItemType Directory -Force -Path $dir | Out-Null
 $true
@@ -69,7 +69,7 @@ $true
             ev.error = f"No se pudo preparar {folder}: {res.error}"
             return ev
         session.backend.upload(str(local), remote)
-        res = session.backend.run_ps(PS_SHA256_FN + f"""
+        res = session.run_ps(PS_SHA256_FN + f"""
 $p = {ps_str(remote)}
 [pscustomobject]@{{ hash = Get-Sha256 $p; bytes = (Get-Item -LiteralPath $p -Force).Length }}
 """, timeout_s=60)

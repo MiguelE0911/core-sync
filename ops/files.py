@@ -25,7 +25,7 @@ from core import transfer as tr
 from core.integrity import PS_SHA256_FN, sha256_file
 from core.paths import PathValidationError, join_inside, validate_name
 from core.result import OpResult
-from remote.backend import RemoteError
+from remote.backend import RemoteError, RemoteTimeout
 from remote.ps import PS_INSIDE_FN, as_list, ps_int, ps_str
 from ops.common import run_body
 
@@ -173,7 +173,7 @@ $i = Get-Item -LiteralPath $f -Force
                   f"[BOSGAME] SHA-256 de {remote_full}\n"
                   f"[cliente] SHA-256 de {part.name} → renombrar a {final.name} solo si coinciden")
     try:
-        res = session.backend.run_ps(stat, timeout_s=60)
+        res = session.run_ps(stat, timeout_s=60)
         if not res.ok:
             raise RemoteError(res.error)
         info = res.data
@@ -183,7 +183,7 @@ $i = Get-Item -LiteralPath $f -Force
         session.backend.download(remote_full, str(part), progress=mon)
         mon.done = mon.total
         mon.phase(tr.VERIFYING)
-        res = session.backend.run_ps(PS_INSIDE_FN + PS_SHA256_FN + f"$root = {ps_str(session.personal_root)}\n"
+        res = session.run_ps(PS_INSIDE_FN + PS_SHA256_FN + f"$root = {ps_str(session.personal_root)}\n"
                                      + check + "\n[pscustomobject]@{ hash = Get-Sha256 $f; bytes = (Get-Item -LiteralPath $f -Force).Length }",
                                      timeout_s=600)
         if not res.ok:
@@ -198,6 +198,7 @@ $i = Get-Item -LiteralPath $f -Force
         op.error = f"{e} Se eliminó el archivo parcial."
         return done(op)
     except (RemoteError, OSError) as e:
+        op.timed_out = isinstance(e, RemoteTimeout)
         _finish_transfer(op, mon, tr.ERROR)
         op.error = (f"{e} " + (f"Quedó el archivo INCOMPLETO {part.name}." if part.exists() else "")).strip()
         op.executed = part.exists()
@@ -252,7 +253,7 @@ if (Test-Path -LiteralPath $part) {{ Remove-Item -LiteralPath $part -Force }}
     op.command = (f"[BOSGAME] Resolve-Inside + Test-Path + espacio libre en {dest}\n[SFTP] put {local} → {part}\n"
                   f"[BOSGAME] SHA-256 de {ntpath.basename(part)}; si coincide con el local: Move-Item → {ntpath.basename(dest)}")
     try:
-        res = session.backend.run_ps(prepare, timeout_s=60)
+        res = session.run_ps(prepare, timeout_s=60)
         if not res.ok:
             raise RemoteError(res.error)
         info = res.data
@@ -269,7 +270,7 @@ if (Test-Path -LiteralPath $part) {{ Remove-Item -LiteralPath $part -Force }}
         mon.done = size
         mon.phase(tr.VERIFYING)
         local_hash = sha256_file(local)
-        res = session.backend.run_ps(_script(session, f"""
+        res = session.run_ps(_script(session, f"""
 $part = Resolve-Inside $root {ps_str(part)}
 $f = Resolve-Inside $root {ps_str(dest)}
 $h = Get-Sha256 $part
@@ -291,6 +292,7 @@ Move-Item -LiteralPath $part -Destination $f -Force
         op.error = f"{e} Se eliminó el archivo parcial en BOSGAME."
         return session.record(op)
     except (RemoteError, OSError) as e:
+        op.timed_out = isinstance(e, RemoteTimeout)
         _finish_transfer(op, mon, tr.ERROR)
         left = _cleanup_remote_part(session, part)
         op.error = f"{e}" + ("" if left else f" Puede haber quedado el parcial {ntpath.basename(part)} en BOSGAME.")
@@ -310,7 +312,7 @@ Move-Item -LiteralPath $part -Destination $f -Force
 
 def _cleanup_remote_part(session: Session, part: str) -> bool:
     try:
-        res = session.backend.run_ps(_script(session, f"""
+        res = session.run_ps(_script(session, f"""
 $p = Resolve-Inside $root {ps_str(part)}
 if (Test-Path -LiteralPath $p) {{ Remove-Item -LiteralPath $p -Force }}
 -not (Test-Path -LiteralPath $p)

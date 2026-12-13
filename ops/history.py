@@ -78,7 +78,7 @@ Import-Csv -LiteralPath $csv -Encoding UTF8 | ForEach-Object {{ $count[$_.op_id]
 def _discard_incoming(session: Session, incoming: str) -> None:
     """Mejor esfuerzo: no deja actividad.entrante.<token>.csv en BOSGAME si la fusión no llegó a ejecutarse."""
     try:
-        session.backend.run_ps(PS_INSIDE_FN + f"""
+        session.run_ps(PS_INSIDE_FN + f"""
 $root = {ps_str(session.personal_root)}
 $p = Resolve-Inside $root {ps_str(incoming)}
 Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
@@ -116,7 +116,7 @@ def sync_pass(session: Session) -> dict:
         w.writerows(rows)
     try:
         session.backend.upload(str(tmp), incoming)
-        res = session.backend.run_ps(_merge_body(session, remote_csv, incoming), timeout_s=120)
+        res = session.run_ps(_merge_body(session, remote_csv, incoming), timeout_s=120)
     except (RemoteError, OSError) as e:
         _discard_incoming(session, incoming)
         raise SyncError(f"No se pudo sincronizar: {e}") from e

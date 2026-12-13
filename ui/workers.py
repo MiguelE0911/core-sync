@@ -7,10 +7,46 @@ siempre en el hilo principal mediante una conexión en cola.
 from __future__ import annotations
 
 import inspect
+import time
 import traceback
 from typing import Any, Callable
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, Signal, Slot
+
+
+class BusyTracker(QObject):
+    """Cuenta las tareas en segundo plano para la barra de carga global (solo se usa desde el hilo de la UI)."""
+
+    changed = Signal()
+
+    def __init__(self):
+        super().__init__()
+        self._jobs: dict[int, tuple[str, float]] = {}
+        self._next = 0
+
+    def start(self, label: str) -> int:
+        self._next += 1
+        self._jobs[self._next] = (label or "Trabajando…", time.monotonic())
+        self.changed.emit()
+        return self._next
+
+    def finish(self, job: int | None) -> None:
+        if job is not None and self._jobs.pop(job, None) is not None:
+            self.changed.emit()
+
+    @property
+    def count(self) -> int:
+        return len(self._jobs)
+
+    def current(self) -> tuple[str, float] | None:
+        """Etiqueta y segundos de la tarea más antigua en curso."""
+        if not self._jobs:
+            return None
+        label, t0 = self._jobs[min(self._jobs)]
+        return label, time.monotonic() - t0
+
+
+busy = BusyTracker()
 
 
 class WorkerSignals(QObject):
@@ -45,19 +81,22 @@ class Worker(QRunnable):
 class _Relay(QObject):
     """Vive en el hilo de la UI; recibe las señales del worker en cola."""
 
-    def __init__(self, worker: Worker, on_done, on_fail, on_progress):
+    def __init__(self, worker: Worker, on_done, on_fail, on_progress, job: int | None = None):
         super().__init__()
         self.worker, self.on_done, self.on_fail, self.on_progress = worker, on_done, on_fail, on_progress
+        self.job = job
 
     @Slot(object)
     def done(self, result: Any) -> None:
         _alive.discard(self)
+        busy.finish(self.job)
         if self.on_done:
             self.on_done(result)
 
     @Slot(object)
     def failed(self, exc: Exception) -> None:
         _alive.discard(self)
+        busy.finish(self.job)
         if self.on_fail:
             self.on_fail(exc)
 
@@ -74,10 +113,14 @@ def run_async(fn: Callable[..., Any], *args,
               on_done: Callable[[Any], None] | None = None,
               on_fail: Callable[[Exception], None] | None = None,
               on_progress: Callable[[Any], None] | None = None,
+              label: str | None = None, track: bool = True,
               **kwargs) -> Worker:
-    """Ejecuta fn en el pool. Si fn acepta `progress`, recibe un emisor de avance."""
+    """Ejecuta fn en el pool. Si fn acepta `progress`, recibe un emisor de avance.
+
+    `label` es el texto de la barra de carga global; con track=False la tarea no la muestra
+    (p. ej. la medición automática de CPU)."""
     w = Worker(fn, *args, **kwargs)
-    relay = _Relay(w, on_done, on_fail, on_progress)
+    relay = _Relay(w, on_done, on_fail, on_progress, busy.start(label or "Trabajando…") if track else None)
     _alive.add(relay)
     w.signals.done.connect(relay.done)
     w.signals.failed.connect(relay.failed)

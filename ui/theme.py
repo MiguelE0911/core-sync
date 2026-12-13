@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtWidgets import QLabel
+from PySide6.QtWidgets import QLabel, QSizePolicy
 
 _RES = (Path(__file__).resolve().parent.parent / "resources").as_posix()
 
@@ -94,6 +94,24 @@ QScrollBar::handle:hover {{ background: #94A3B8; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 QHeaderView::section {{ background: {PALETTE['bg']}; border: none; border-bottom: 1px solid {PALETTE['border']}; padding: 4px; font-weight: 600; }}
+QDialog, QMessageBox, QInputDialog, QFileDialog {{ background: {PALETTE['card']}; }}
+QMessageBox QLabel, QInputDialog QLabel, QDialog QLabel {{ color: {PALETTE['text']}; background: transparent; }}
+QMessageBox QLabel#qt_msgbox_label {{ font-weight: 600; min-width: 380px; }}
+QMessageBox QPushButton, QDialog QPushButton {{ min-width: 88px; }}
+QPushButton[danger="true"] {{ background: {PALETTE['error']}; }}
+QPushButton[danger="true"]:hover {{ background: #DC2626; }}
+QToolTip {{ background: {PALETTE['navy']}; color: white; border: 1px solid {PALETTE['navy_2']}; padding: 4px; }}
+QMenu {{ background: {PALETTE['card']}; border: 1px solid {PALETTE['border']}; }}
+QMenu::item:selected {{ background: #CCFBF1; color: {PALETTE['text']}; }}
+QTableWidget, QTableView {{ alternate-background-color: #F8FAFC; gridline-color: {PALETTE['border']};
+    selection-background-color: #99E6DC; selection-color: {PALETTE['navy']}; }}
+QTableWidget::item:selected, QTableView::item:selected, QTableWidget::item:selected:!active {{
+    background: #99E6DC; color: {PALETTE['navy']}; }}
+QLabel#selection {{ color: {PALETTE['teal_dark']}; font-weight: 600; padding: 2px 0; }}
+QWidget#banner {{ background: #FEF3C7; border-bottom: 1px solid {PALETTE['warn']}; }}
+QWidget#banner QLabel {{ color: #78350F; font-weight: 600; }}
+QProgressBar#busy {{ min-height: 6px; max-height: 6px; border: none; border-radius: 3px; background: #E2E8F0; text-align: center; }}
+QProgressBar#busy::chunk {{ background: {PALETTE['teal']}; border-radius: 3px; }}
 """
 
 # estado -> (símbolo, color). El texto siempre acompaña al color.
@@ -110,7 +128,20 @@ STATUS = {
 
 
 class StatusBadge(QLabel):
+    """Estado con símbolo + texto. Nunca impone su ancho: el texto largo se ajusta y se recorta."""
+
+    MAX_CHARS = 220
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.setWordWrap(True)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        self.setMinimumWidth(0)
+
     def set_status(self, key: str, text: str | None = None) -> None:
         sym, color = STATUS.get(key, ("•", PALETTE["muted"]))
-        self.setText(f"{sym} {text or key.capitalize()}")
+        full = text or key.capitalize()
+        shown = full if len(full) <= self.MAX_CHARS else full[: self.MAX_CHARS - 1].rstrip() + "…"
+        self.setText(f"{sym} {shown}")
+        self.setToolTip(full if shown != full else "")
         self.setStyleSheet(f"color: {color}; font-weight: 600;")

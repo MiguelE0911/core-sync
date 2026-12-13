@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QGridLayout, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit,
-    QMessageBox, QProgressBar, QPushButton, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from app.session import Session
@@ -17,8 +17,9 @@ from core.result import OpResult
 from core.units import size_text
 from ops import backup, cleanup, files, revealed
 from ui.network_page import console
+from ui import dialogs
 from ui.theme import PALETTE, StatusBadge
-from ui.widgets import ConnectedSection, NumItem, make_table
+from ui.widgets import ConnectedSection, NumItem, bind_selection, make_table, selection_label
 
 
 def when(iso: str | None) -> str:
@@ -123,6 +124,10 @@ class ExplorerTab(ConnectedSection):
         self.table = make_table(self.HEAD)
         self.table.setSortingEnabled(True)
         self.table.cellDoubleClicked.connect(self._open_row)
+        self.selected = selection_label()
+        self.guards[self.btn_download] = self.guards[self.btn_copy] = \
+            lambda: (self._selected() or {}).get("tipo") == "Archivo"
+        bind_selection(self.table, self.selected, self._describe_row, self._on_connection)
         self.transfer = TransferPanel()
         self.log = console(); self.log.setMaximumHeight(110)
         bar = QHBoxLayout()
@@ -132,7 +137,8 @@ class ExplorerTab(ConnectedSection):
         lay = QVBoxLayout(self)
         lay.addLayout(bar)
         row = QHBoxLayout(); row.addWidget(self.where, 1); row.addWidget(self.status)
-        lay.addLayout(row); lay.addWidget(self.table, 1); lay.addWidget(self.transfer); lay.addWidget(self.log)
+        lay.addLayout(row); lay.addWidget(self.table, 1); lay.addWidget(self.selected)
+        lay.addWidget(self.transfer); lay.addWidget(self.log)
         self._items: list[dict] = []
         session.config_changed.connect(self._show_where)
         self._show_where()
@@ -165,12 +171,21 @@ class ExplorerTab(ConnectedSection):
                 self.table.setItem(r, c, item)
         self.table.setSortingEnabled(True)
         self.table.resizeColumnsToContents()
+        self.table.clearSelection()
         self._show_where()
 
     def _selected(self) -> dict | None:
         row = self.table.currentRow()
         item = self.table.item(row, 0) if row >= 0 else None
         return item.data(Qt.ItemDataRole.UserRole) if item else None
+
+    def _describe_row(self, row: int) -> str | None:
+        item = self.table.item(row, 0)
+        it = item.data(Qt.ItemDataRole.UserRole) if item else None
+        if not it:
+            return None
+        size = "" if it["tipo"] == "Carpeta" else f" · {size_text(it.get('tamano'))}"
+        return f"{it['nombre']} ({it['tipo'].lower()}{size})"
 
     def _child(self, name: str) -> str:
         return f"{self.rel}\\{name}" if self.rel else name
@@ -209,9 +224,8 @@ class ExplorerTab(ConnectedSection):
         self.transfer.finish(op)
         self._log(op)
         if isinstance(op.data, dict) and op.data.get("conflicto"):
-            answer = QMessageBox.question(self, "El archivo ya existe",
-                                          f"{op.error}\n\n¿Sobrescribir el archivo de BOSGAME?")
-            if answer == QMessageBox.StandardButton.Yes:
+            if dialogs.confirm(self, "El archivo ya existe", op.error, "¿Sobrescribir el archivo de BOSGAME?",
+                               accept="Sobrescribir", reject="Cancelar", danger=True):
                 self.upload(path, overwrite=True)
             return
         self.refresh()
@@ -220,7 +234,7 @@ class ExplorerTab(ConnectedSection):
     def download(self) -> None:
         it = self._selected()
         if not it or it["tipo"] != "Archivo":
-            QMessageBox.information(self, "Descargar", "Selecciona un archivo de la lista.")
+            dialogs.info(self, "Descargar", "Selecciona un archivo de la lista.")
             return
         cancel = self.transfer.start()
         self.launch(files.download_file, self._child(it["nombre"]), on_done=self._downloaded,
@@ -235,7 +249,7 @@ class ExplorerTab(ConnectedSection):
         if src is None:
             it = self._selected()
             if not it or it["tipo"] != "Archivo":
-                QMessageBox.information(self, "Copiar", "Selecciona un archivo de la lista.")
+                dialogs.info(self, "Copiar", "Selecciona un archivo de la lista.")
                 return
             src = self._child(it["nombre"])
             dest, ok = QInputDialog.getText(self, "Copiar en BOSGAME",
@@ -248,14 +262,11 @@ class ExplorerTab(ConnectedSection):
     def _copied(self, op: OpResult, src: str, dest: str) -> None:
         self._log(op)
         if isinstance(op.data, dict) and op.data.get("conflicto"):
-            box = QMessageBox(QMessageBox.Icon.Question, "Nombre existente", op.error, parent=self)
-            over = box.addButton("Sobrescribir", QMessageBox.ButtonRole.DestructiveRole)
-            ren = box.addButton("Crear copia con otro nombre", QMessageBox.ButtonRole.AcceptRole)
-            box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
-            box.exec()
-            if box.clickedButton() is over:
+            pick = dialogs.choose(self, "Nombre existente", op.error,
+                                  ["Crear copia con otro nombre", "Sobrescribir"], danger=(1,))
+            if pick == 1:
                 self.copy(src, dest, "overwrite")
-            elif box.clickedButton() is ren:
+            elif pick == 0:
                 self.copy(src, dest, "rename")
             return
         self.refresh()
@@ -281,6 +292,11 @@ class BackupTab(ConnectedSection):
         self.remote_buttons += [self.btn_backup, self.btn_list, self.btn_restore]
         self.backups = make_table(["Respaldo", "Creado", "Archivos", "Tamaño zip", "Origen", "Manifiesto"])
         self.result = QLabel(); self.result.setWordWrap(True)
+        self.selected = selection_label()
+        self.guards[self.btn_restore] = lambda: self.backups.currentRow() >= 0 and bool(self.backups.selectedItems())
+        bind_selection(self.backups, self.selected,
+                       lambda r: self.backups.item(r, 0).text() if self.backups.item(r, 0) else None,
+                       self._on_connection)
         self.files = make_table(["Archivo", "Estado", "SHA-256 manifiesto", "SHA-256 restaurado", "Bytes"])
         note = QLabel("El respaldo va a Respaldos\\<id>.zip con su manifiesto (fecha, origen, SHA-256 por archivo). "
                       "Respaldos y Restaurados se excluyen siempre. La restauración se hace en Restaurados\\<id>, "
@@ -291,7 +307,8 @@ class BackupTab(ConnectedSection):
         mid = QHBoxLayout(); mid.addWidget(QLabel("Respaldos en BOSGAME")); mid.addStretch()
         mid.addWidget(self.btn_list); mid.addWidget(self.btn_restore)
         lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(note); lay.addLayout(mid)
-        lay.addWidget(self.backups, 1); lay.addWidget(self.result); lay.addWidget(self.files, 2)
+        lay.addWidget(self.backups, 1); lay.addWidget(self.selected); lay.addWidget(self.result)
+        lay.addWidget(self.files, 2)
         self._on_connection()
 
     def _folder(self) -> str:
@@ -328,7 +345,7 @@ class BackupTab(ConnectedSection):
     def restore(self) -> None:
         row = self.backups.currentRow()
         if row < 0:
-            QMessageBox.information(self, "Restaurar", "Selecciona un respaldo de la lista.")
+            dialogs.info(self, "Restaurar", "Selecciona un respaldo de la lista.")
             return
         bid = self.backups.item(row, 0).text()
         self.launch(backup.restore_backup, bid, on_done=self._restored, busy_text="Restaurando y comparando…",
@@ -420,12 +437,13 @@ class CleanupTab(ConnectedSection):
     def delete(self) -> None:
         sel = self._checked()
         if not sel:
-            QMessageBox.information(self, "Limpiar", "Marca los archivos que quieres borrar.")
+            dialogs.info(self, "Limpiar", "Marca los archivos que quieres borrar.")
             return
         total = size_text(sum(f["bytes"] for f in sel))
-        if QMessageBox.question(self, "Confirmar borrado",
-                                f"Se borrarán {len(sel)} archivo(s) ({total}) de Temporales en BOSGAME.\n"
-                                "Esta acción no se puede deshacer. ¿Continuar?") != QMessageBox.StandardButton.Yes:
+        if not dialogs.confirm(self, "Confirmar borrado",
+                               f"Se borrarán {len(sel)} archivo(s) ({total}) de Temporales en BOSGAME.",
+                               "Esta acción no se puede deshacer. ¿Continuar?", accept="Borrar", reject="Cancelar",
+                               danger=True):
             return
         self.launch(cleanup.delete_temp, [f["ruta"] for f in sel], on_done=self._deleted, busy_text="Borrando…",
                     always=True)
@@ -461,6 +479,12 @@ class RevealedTab(ConnectedSection):
         self.remote_buttons += [self.btn_list, self.btn_get]
         self.table = make_table(["Nombre", "Tamaño", "Modificado", "Solo lectura"])
         self.info = QLabel(); self.info.setWordWrap(True)
+        self.selected = selection_label()
+        self.guards[self.btn_get] = lambda: 0 <= self.table.currentRow() < len(self._files) and bool(self.table.selectedItems())
+        self._files: list[dict] = []
+        bind_selection(self.table, self.selected,
+                       lambda r: (f"{self._files[r]['ruta']} · {size_text(self._files[r]['bytes'])}"
+                                  if r < len(self._files) else None), self._on_connection)
         self.transfer = TransferPanel()
         note = QLabel("Solo lectura: en la ruta revelada únicamente se lista, se calcula el SHA-256 y se descarga. "
                       "La copia va a la carpeta local Recuperados y se comprueba que el original no cambie.")
@@ -468,8 +492,8 @@ class RevealedTab(ConnectedSection):
         top = QHBoxLayout(); top.addWidget(self.path, 1); top.addWidget(self.btn_list)
         mid = QHBoxLayout(); mid.addWidget(self.status, 1); mid.addWidget(self.btn_get); mid.addWidget(btn_local)
         lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(note); lay.addLayout(mid)
-        lay.addWidget(self.table, 1); lay.addWidget(self.info); lay.addWidget(self.transfer)
-        self._files: list[dict] = []
+        lay.addWidget(self.table, 1); lay.addWidget(self.selected); lay.addWidget(self.info)
+        lay.addWidget(self.transfer)
         self._on_connection()
 
     def list(self) -> None:
@@ -490,7 +514,7 @@ class RevealedTab(ConnectedSection):
     def get(self) -> None:
         row = self.table.currentRow()
         if row < 0 or row >= len(self._files):
-            QMessageBox.information(self, "Recuperar", "Selecciona un archivo de la lista.")
+            dialogs.info(self, "Recuperar", "Selecciona un archivo de la lista.")
             return
         cancel = self.transfer.start()
         self.launch(revealed.download_revealed, self._files[row]["ruta"], on_done=self._got,

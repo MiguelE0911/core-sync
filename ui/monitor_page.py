@@ -121,7 +121,7 @@ class CpuRamTab(ConnectedSection):
         if self._auto_busy or not self.session.connected:
             return
         self._auto_busy = True
-        run_async(monitor.cpu_usage, self.session, record=False,
+        run_async(monitor.cpu_usage, self.session, record=False, track=False,
                   on_done=self._auto_done, on_fail=self._auto_fail)
 
     def _auto_done(self, op: OpResult) -> None:

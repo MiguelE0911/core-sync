@@ -90,7 +90,7 @@ def connectivity(session: Session) -> OpResult:
     if session.connected:
         op.command += "\n[BOSGAME] PowerShell por la sesión SSH: $env:COMPUTERNAME"
         try:
-            res = session.backend.run_ps("$env:COMPUTERNAME", timeout_s=30)
+            res = session.run_ps("$env:COMPUTERNAME", timeout_s=30)
             data["ssh"] = {"metodo": "Comando PowerShell por la sesión SSH activa", "ok": res.ok,
                            "ms": round(res.duration_s * 1000, 1), "equipo": res.data, "error": res.error}
         except RemoteError as e:
@@ -147,7 +147,7 @@ def scan_ports(session: Session) -> OpResult:
         body = listeners_body(start, end)
         op.command += "\n[BOSGAME] Contraste:\n" + body.strip()
         try:
-            res = session.backend.run_ps(body, timeout_s=60)
+            res = session.run_ps(body, timeout_s=60)
             if res.ok:
                 remote = as_list(res.data)
             else:
