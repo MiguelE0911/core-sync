@@ -13,7 +13,7 @@ import time
 import pytest
 
 from remote.backend import RemoteBackend
-from remote.ps import PSResult, encode_command, wrap
+from remote.ps import PSResult, bootstrap_command, encode_payload, wrap
 
 
 class LocalPSBackend(RemoteBackend):
@@ -30,7 +30,8 @@ class LocalPSBackend(RemoteBackend):
 
     def run_ps(self, body: str, timeout_s: float = 60.0) -> PSResult:
         t0 = time.perf_counter()
-        p = subprocess.run(encode_command(wrap(body)), capture_output=True, timeout=timeout_s, shell=False)
+        p = subprocess.run(bootstrap_command(), input=encode_payload(wrap(body)), capture_output=True,
+                           timeout=timeout_s, shell=False)
         return PSResult.parse(body, p.returncode, p.stdout.decode("utf-8", "replace"),
                               p.stderr.decode("utf-8", "replace"), time.perf_counter() - t0)
 

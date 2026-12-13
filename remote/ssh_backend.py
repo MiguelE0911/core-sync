@@ -10,13 +10,23 @@ from pathlib import Path
 
 import paramiko
 
-from remote.backend import ConnectParams, ProgressCallback, RemoteBackend, RemoteError, UnknownHostKey
-from remote.ps import PSResult, encode_command, wrap
+from remote.backend import (
+    ConnectParams, ProgressCallback, RemoteBackend, RemoteError, RemoteTimeout, UnknownHostKey,
+)
+from remote.ps import PSResult, bootstrap_command, encode_payload, wrap
 
 
 def to_sftp_path(win_path: str) -> str:
     """C:\\Lab\\x.txt -> /C:/Lab/x.txt (formato que acepta el SFTP de OpenSSH para Windows)."""
     return "/" + win_path.replace("\\", "/")
+
+
+def decode_stderr(raw: bytes) -> str:
+    """stderr puede venir de cmd.exe en la página OEM de Windows (cp850 en español), no en UTF-8."""
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return raw.decode("cp850", errors="replace")
 
 
 def key_fingerprint(key: paramiko.PKey) -> str:
@@ -129,19 +139,54 @@ class SSHBackend(RemoteBackend):
 
     # -- comandos ------------------------------------------------------------
     def run_ps(self, body: str, timeout_s: float = 60.0) -> PSResult:
+        """Ejecuta el script por stdin con un plazo TOTAL (no por lectura)."""
         client = self._require()
-        cmd = encode_command(wrap(body))
+        payload = encode_payload(wrap(body))
         t0 = time.perf_counter()
+        deadline = t0 + timeout_s
+        chan = None
         try:
-            _stdin, stdout, stderr = client.exec_command(cmd, timeout=timeout_s)
-            out = stdout.read().decode("utf-8", errors="replace")
-            err = stderr.read().decode("utf-8", errors="replace")
-            code = stdout.channel.recv_exit_status()
+            chan = client.get_transport().open_session()  # type: ignore[union-attr]
+            chan.exec_command(bootstrap_command())
+            chan.sendall(payload)
+            chan.shutdown_write()
+            out, err = bytearray(), bytearray()
+            while True:
+                remaining = deadline - time.perf_counter()
+                if remaining <= 0:
+                    raise RemoteTimeout(timeout_s)
+                chan.settimeout(min(remaining, 0.5))
+                try:
+                    data = chan.recv(65536)
+                except socket.timeout:
+                    data = None
+                while chan.recv_stderr_ready():
+                    err += chan.recv_stderr(65536)
+                if data is None:
+                    continue
+                if not data:  # EOF de stdout
+                    break
+                out += data
+            while chan.recv_stderr_ready():
+                err += chan.recv_stderr(65536)
+            chan.settimeout(max(deadline - time.perf_counter(), 1.0))
+            code = chan.recv_exit_status()
+            while chan.recv_stderr_ready():
+                err += chan.recv_stderr(65536)
+        except RemoteTimeout:
+            raise
         except (socket.timeout, TimeoutError) as e:
-            raise RemoteError(f"El comando superó {timeout_s:.0f} s sin terminar.") from e
-        except (paramiko.SSHException, OSError) as e:
+            raise RemoteTimeout(timeout_s) from e
+        except (paramiko.SSHException, OSError, EOFError) as e:
             raise RemoteError(f"Se perdió la sesión remota: {e}", "Vuelve a conectar.") from e
-        return PSResult.parse(body, code, out, err, time.perf_counter() - t0)
+        finally:
+            if chan is not None:
+                try:
+                    chan.close()
+                except Exception:  # noqa: BLE001 - cerrar nunca debe ocultar el error original
+                    pass
+        return PSResult.parse(body, code, out.decode("utf-8", errors="replace"), decode_stderr(bytes(err)),
+                              time.perf_counter() - t0)
 
     # -- archivos ------------------------------------------------------------
     def _sftp_client(self) -> paramiko.SFTPClient:

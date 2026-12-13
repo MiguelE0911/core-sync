@@ -31,6 +31,17 @@ class RemoteError(Exception):
         self.hint = hint
 
 
+class RemoteTimeout(RemoteError):
+    """Un comando remoto no terminó dentro del plazo (BOSGAME lento u ocupado)."""
+
+    def __init__(self, timeout_s: float):
+        super().__init__(
+            f"El comando superó {timeout_s:.0f} s sin terminar.",
+            "BOSGAME puede estar lento u ocupado. Puedes reintentar con más tiempo.",
+        )
+        self.timeout_s = timeout_s
+
+
 class UnknownHostKey(RemoteError):
     """Primera conexión a un equipo: el usuario debe confirmar la huella."""
 

@@ -2,7 +2,8 @@ import base64
 
 import pytest
 
-from remote.ps import PSResult, as_list, encode_command, ps_int, ps_str, wrap
+from remote.ps import PSResult, as_list, bootstrap_command, encode_payload, ps_int, ps_str, wrap
+from remote.ssh_backend import decode_stderr
 
 TRICKY = ["simple", "con 'comilla'", "tipográfica ’ ‘", "$(Remove-Item C:\\)", "; Stop-Computer", "`n backtick",
           "ñandú ÁÉÍÓÚ", "C:\\Ruta con espacios\\a b.txt", 'doble "comilla"']
@@ -25,10 +26,25 @@ def test_ps_int_rejects_non_int():
         ps_int(True)
 
 
-def test_encode_command_is_utf16_base64():
-    cmd = encode_command("Get-Date")
+def test_bootstrap_is_short_and_constant():
+    cmd = bootstrap_command()
+    assert len(cmd) < 600  # muy por debajo del límite de 8191 caracteres de cmd.exe
+    assert cmd == bootstrap_command()
     b64 = cmd.rsplit(" ", 1)[1]
-    assert base64.b64decode(b64).decode("utf-16-le") == "Get-Date"
+    assert "ReadToEnd" in base64.b64decode(b64).decode("utf-16-le")
+
+
+def test_payload_is_ascii_base64_of_utf8():
+    script = "'ñandú ÁÉÍÓÚ ’'"
+    payload = encode_payload(script)
+    assert payload.isascii()
+    assert base64.b64decode(payload).decode("utf-8") == script
+
+
+def test_decode_stderr_falls_back_to_oem():
+    assert decode_stderr("La línea de comandos es demasiado larga.".encode("cp850")) == \
+        "La línea de comandos es demasiado larga."
+    assert decode_stderr("ñ".encode("utf-8")) == "ñ"
 
 
 def test_parse_success_and_error():
@@ -58,3 +74,12 @@ def test_errors_are_reported_as_json(local_ps):
     assert not res.ok
     assert res.exit_code == 1
     assert res.error
+
+
+def test_script_larger_than_cmd_limit_runs(local_ps):
+    """Un script de decenas de miles de caracteres (antes: 'línea de comandos demasiado larga')."""
+    filler = "\n".join(f"$x{i} = 'relleno número {i}'" for i in range(1500))
+    assert len(filler) > 40_000
+    res = local_ps.run_ps(filler + "\n'ñandú'")
+    assert res.ok, res.error
+    assert res.data == "ñandú"

@@ -71,7 +71,7 @@ $true
         session.backend.upload(str(local), remote)
         res = session.backend.run_ps(PS_SHA256_FN + f"""
 $p = {ps_str(remote)}
-[pscustomobject]@{{ hash = Get-Sha256 $p; bytes = (Get-Item -LiteralPath $p).Length }}
+[pscustomobject]@{{ hash = Get-Sha256 $p; bytes = (Get-Item -LiteralPath $p -Force).Length }}
 """, timeout_s=60)
     except (RemoteError, OSError) as e:
         ev.error = f"No se pudo subir {local.name}: {e}"

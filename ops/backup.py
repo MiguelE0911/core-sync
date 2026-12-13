@@ -95,7 +95,7 @@ try {{
 $manifest = [pscustomobject]@{{
     respaldo = $id; origen = $src; creado = (Get-Date).ToString('o'); equipo = $env:COMPUTERNAME
     sesion = {ps_str(session.session_id)}; estudiante = {ps_str(s.student_id)}
-    zip = $zip; zip_bytes = (Get-Item -LiteralPath $zip).Length; zip_sha256 = (Get-Sha256 $zip)
+    zip = $zip; zip_bytes = (Get-Item -LiteralPath $zip -Force).Length; zip_sha256 = (Get-Sha256 $zip)
     total_archivos = $entries.Count; total_bytes = [long]($entries | Measure-Object bytes -Sum).Sum
     archivos = @($entries); carpetas_vacias = $vacias; excluidas = $excl
 }}
@@ -200,7 +200,7 @@ $res = @(foreach ($f in @($m.archivos)) {{
     }} else {{
         $h = Get-Sha256 $p
         [pscustomobject]@{{ ruta = $f.ruta; estado = if ($h -eq $f.sha256) {{ 'coincide' }} else {{ 'difiere' }}
-                           sha_manifiesto = $f.sha256; sha_restaurado = $h; bytes = (Get-Item -LiteralPath $p).Length }}
+                           sha_manifiesto = $f.sha256; sha_restaurado = $h; bytes = (Get-Item -LiteralPath $p -Force).Length }}
     }}
 }})
 $prefix = $dest.TrimEnd('\\') + '\\'

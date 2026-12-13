@@ -2,9 +2,9 @@
 
 - Los parámetros se insertan como literales de comilla simple escapados
   (`ps_str`), nunca concatenando texto del usuario sin escapar.
-- El script completo se envía con -EncodedCommand (UTF-16LE + base64): evita
-  problemas de comillas con cmd.exe, que es el shell por defecto de OpenSSH
-  en Windows.
+- El script completo se envía por stdin (UTF-8 en base64) a un arranque corto:
+  evita problemas de comillas con cmd.exe (shell por defecto de OpenSSH en
+  Windows) y su límite de 8191 caracteres por línea de comandos.
 - El script se envuelve para devolver siempre JSON: {ok, data} o {ok, error}.
 """
 from __future__ import annotations
@@ -86,13 +86,27 @@ def wrap(body: str) -> str:
     return _WRAPPER.format(body=indented)
 
 
-def encode_command(script: str) -> str:
-    """Línea de comando completa para ejecutar `script` en el equipo remoto."""
-    b64 = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+# Arranque fijo y corto: lee el script (base64, ASCII) desde la entrada estándar y lo ejecuta.
+# El shell por defecto de OpenSSH en Windows es cmd.exe, que limita la línea de comandos a
+# 8191 caracteres; con -EncodedCommand (UTF-16 + base64) los scripts largos no cabían.
+_STUB = (
+    "$b=[Console]::In.ReadToEnd();"
+    "& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b))))"
+)
+
+
+def bootstrap_command() -> str:
+    """Línea de comando (corta y constante) que ejecuta el script recibido por stdin."""
+    b64 = base64.b64encode(_STUB.encode("utf-16-le")).decode("ascii")
     return (
         "powershell.exe -NoLogo -NoProfile -NonInteractive "
         "-ExecutionPolicy Bypass -EncodedCommand " + b64
     )
+
+
+def encode_payload(script: str) -> bytes:
+    """Script completo para enviar por stdin: UTF-8 en base64, solo ASCII (sin problemas de consola)."""
+    return base64.b64encode(script.encode("utf-8"))
 
 
 @dataclass

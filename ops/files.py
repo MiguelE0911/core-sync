@@ -184,7 +184,7 @@ $i = Get-Item -LiteralPath $f -Force
         mon.done = mon.total
         mon.phase(tr.VERIFYING)
         res = session.backend.run_ps(PS_INSIDE_FN + PS_SHA256_FN + f"$root = {ps_str(session.personal_root)}\n"
-                                     + check + "\n[pscustomobject]@{ hash = Get-Sha256 $f; bytes = (Get-Item -LiteralPath $f).Length }",
+                                     + check + "\n[pscustomobject]@{ hash = Get-Sha256 $f; bytes = (Get-Item -LiteralPath $f -Force).Length }",
                                      timeout_s=600)
         if not res.ok:
             raise RemoteError(f"No se pudo calcular el hash remoto: {res.error}")
@@ -245,7 +245,7 @@ if (Test-Path -LiteralPath $f -PathType Container) {{ throw "Existe una carpeta 
 $existe = Test-Path -LiteralPath $f -PathType Leaf
 if (Test-Path -LiteralPath $part) {{ Remove-Item -LiteralPath $part -Force }}
 [pscustomobject]@{{
-    existe = $existe; bytes_existente = if ($existe) {{ (Get-Item -LiteralPath $f).Length }} else {{ $null }}
+    existe = $existe; bytes_existente = if ($existe) {{ (Get-Item -LiteralPath $f -Force).Length }} else {{ $null }}
     libre = (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($f))).AvailableFreeSpace
 }}
 """)
@@ -273,7 +273,7 @@ if (Test-Path -LiteralPath $part) {{ Remove-Item -LiteralPath $part -Force }}
 $part = Resolve-Inside $root {ps_str(part)}
 $f = Resolve-Inside $root {ps_str(dest)}
 $h = Get-Sha256 $part
-$len = (Get-Item -LiteralPath $part).Length
+$len = (Get-Item -LiteralPath $part -Force).Length
 if ($h -ne {ps_str(local_hash)} -or $len -ne {ps_int(size)}) {{
     Remove-Item -LiteralPath $part -Force
     return [pscustomobject]@{{ coincide = $false; hash = $h; bytes = $len }}
@@ -371,7 +371,7 @@ Copy-Item -LiteralPath $src -Destination $dst -Force
     conflicto = $false; origen = $src; destino = $dst; sobrescrito = ($existia -and $modo -eq 'overwrite')
     hash_origen = $hashOrigen; hash_destino = Get-Sha256 $dst
     origen_existe = (Test-Path -LiteralPath $src -PathType Leaf); hash_origen_despues = Get-Sha256 $src
-    bytes = (Get-Item -LiteralPath $dst).Length
+    bytes = (Get-Item -LiteralPath $dst -Force).Length
 }}
 """)
     if run_body(session, op, body):

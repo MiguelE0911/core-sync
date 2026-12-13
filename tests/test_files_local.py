@@ -220,3 +220,33 @@ def test_revealed_path(s, tmp_path):
     assert missing.error and "no existe" in missing.error
     for bad in ("relativa\\x", "C:\\a*b", ""):
         assert revealed.list_revealed(s, bad).error
+
+
+def test_revealed_hidden_system_file(s, tmp_path):
+    """desktop.ini (oculto + sistema) debe poder recuperarse: la verificación usa -Force."""
+    folder = tmp_path / "Programas"
+    folder.mkdir()
+    f = folder / "desktop.ini"
+    f.write_text("[.ShellClassInfo]")
+    subprocess.run(["attrib", "+h", "+s", str(f)], check=True, capture_output=True)
+    rec = revealed.download_revealed(s, str(f))
+    assert rec.verified, rec.error
+    assert (Path(rec.destination)).read_text() == "[.ShellClassInfo]"
+
+
+def test_backup_script_exceeds_old_cmd_limit(s):
+    """El respaldo fallaba con 'línea de comandos demasiado larga' (UTF-16+base64 > 8191)."""
+    import base64
+    from remote.ps import wrap
+    sizes = []
+    original = s.backend.run_ps
+
+    def spy(body, timeout_s=60.0):
+        sizes.append(len(base64.b64encode(wrap(body).encode("utf-16-le"))))
+        return original(body, timeout_s)
+
+    s.backend.run_ps = spy
+    (root(s) / "Archivos" / "a.txt").write_text("hola")
+    op = backup.create_backup(s, "Archivos")
+    assert op.verified, op.error
+    assert max(sizes) > 8191, "el respaldo ya no supera el límite antiguo; la prueba perdió sentido"

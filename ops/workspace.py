@@ -164,7 +164,7 @@ $p = Join-Path {ps_str(root)} 'identificacion.txt'
 if (-not (Test-Path -LiteralPath {ps_str(root)} -PathType Container)) {{ throw 'La carpeta personal no existe. Ejecuta primero "Preparar carpeta".' }}
 [IO.File]::AppendAllText($p, {ps_str(block)}, (New-Object Text.UTF8Encoding $true))
 $txt = [IO.File]::ReadAllText($p)
-[pscustomobject]@{{ ruta = $p; contiene_sesion = $txt.Contains({ps_str("Sesión: " + session.session_id)}); bytes = (Get-Item -LiteralPath $p).Length }}
+[pscustomobject]@{{ ruta = $p; contiene_sesion = $txt.Contains({ps_str("Sesión: " + session.session_id)}); bytes = (Get-Item -LiteralPath $p -Force).Length }}
 """
     op = OpResult(2, "Identificar al estudiante",
                   params={"nombre": s.full_name, "grupo": s.group, "id": s.student_id, "sesion": session.session_id},
