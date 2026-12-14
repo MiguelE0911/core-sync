@@ -158,10 +158,33 @@ class StudentConfig(BaseModel):
         return bool(self.full_name and self.group and self.student_id)
 
 
+class UiConfig(BaseModel):
+    """Preferencias de la interfaz (no afectan a BOSGAME)."""
+    theme: str = "claro"            # claro | oscuro | sistema
+    auto_refresh: bool = True       # panel principal en vivo (lecturas silenciosas, no se registran)
+    auto_refresh_s: int = 15
+    auto_sync: bool = True          # subir el historial pendiente tras cada operación
+
+    @field_validator("theme")
+    @classmethod
+    def _theme(cls, v: str) -> str:
+        if v not in ("claro", "oscuro", "sistema"):
+            raise ValueError("Tema no válido (claro, oscuro o sistema).")
+        return v
+
+    @field_validator("auto_refresh_s")
+    @classmethod
+    def _interval(cls, v: int) -> int:
+        if not 5 <= v <= 300:
+            raise ValueError("El intervalo del panel en vivo debe estar entre 5 y 300 s.")
+        return v
+
+
 class AppConfig(BaseModel):
     connection: ConnectionConfig = Field(default_factory=ConnectionConfig)
     lab: LabConfig = Field(default_factory=LabConfig)
     student: StudentConfig = Field(default_factory=StudentConfig)
+    ui: UiConfig = Field(default_factory=UiConfig)
     local_dir: str = Field(default_factory=lambda: str(Path.home() / "Documents" / "CoreSync"))
 
     # -- persistencia ---------------------------------------------------------

@@ -306,7 +306,7 @@ class ProcessesTab(ConnectedSection):
             ]
             if p.get("prueba"):
                 for item in cells:
-                    item.setBackground(QColor("#CCFBF1"))
+                    item.setBackground(QColor(PALETTE["highlight"]))
             for c, item in enumerate(cells):
                 self.table.setItem(r, c, item)
         self.table.setSortingEnabled(True)

@@ -257,7 +257,7 @@ class ConnectionPage(QWidget):
             self.services.setText(names)
 
     # -- probar conexión (acción 3, sin abrir sesión) ---------------------------------
-    STAGE_STYLE = {"ok": ("✔ Correcto", PALETTE["ok"]), "aviso": ("▲ Aviso", PALETTE["warn"]),
+    STAGE_STYLE = {"ok": ("✔ Correcto", "ok"), "aviso": ("▲ Aviso", "warn"),
                    "error": ("✖ Falla", PALETTE["error"]), "omitido": ("– Omitida", PALETTE["muted"])}
 
     def on_test(self) -> None:
@@ -278,7 +278,8 @@ class ConnectionPage(QWidget):
         self.stages.setVisible(bool(stages))
         self.stages.setRowCount(len(stages))
         for r, st in enumerate(stages):
-            text, color = self.STAGE_STYLE[st["estado"]]
+            text, ckey = self.STAGE_STYLE[st["estado"]]
+            color = PALETTE[ckey]
             state = QTableWidgetItem(text); state.setForeground(QColor(color))
             ms = QTableWidgetItem("" if st["ms"] is None else f"{st['ms']:.0f}")
             for c, item in enumerate([QTableWidgetItem(st["etapa"]), state, ms, QTableWidgetItem(st["detalle"])]):

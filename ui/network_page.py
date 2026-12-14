@@ -18,7 +18,7 @@ from ui.theme import PALETTE
 from ui.service_picker import ServicePicker
 from ui.widgets import ConnectedSection, NumItem, bind_selection, make_table, selection_label
 
-STATE_COLORS = {netprobe.ACCEPTED: PALETTE["ok"], netprobe.REFUSED: PALETTE["muted"], netprobe.UNKNOWN: PALETTE["warn"]}
+STATE_COLORS = {netprobe.ACCEPTED: "ok", netprobe.REFUSED: "muted", netprobe.UNKNOWN: "warn"}  # claves de PALETTE
 STATE_TEXT = {netprobe.ACCEPTED: "● Aceptado", netprobe.REFUSED: "○ Rechazado", netprobe.UNKNOWN: "▲ Indeterminado"}
 
 
@@ -66,7 +66,7 @@ class NetworkTab(ConnectedSection):
                 if text == "No disponible":
                     item.setForeground(QColor(PALETTE["muted"]))
                 if it["sesion"]:
-                    item.setBackground(QColor("#CCFBF1"))
+                    item.setBackground(QColor(PALETTE["highlight"]))
                 self.table.setItem(r, c, item)
         self.table.resizeColumnsToContents()
         self.table.resizeRowsToContents()
@@ -195,13 +195,13 @@ class PortsTab(ConnectedSection):
         for r, p in enumerate(rows):
             remote = {None: "– sin contraste", True: "Sí", False: "No"}[p["escucha_remota"]]
             state = QTableWidgetItem(STATE_TEXT[p["state"]])
-            state.setForeground(QColor(STATE_COLORS[p["state"]]))
+            state.setForeground(QColor(PALETTE[STATE_COLORS[p["state"]]]))
             cells = [NumItem(p["port"], f"{p['port']}" + ("  (práctica)" if p["port"] == practice else "")), state,
                      NumItem(p["ms"]), QTableWidgetItem(p["detail"]), QTableWidgetItem(remote),
                      QTableWidgetItem(p["pid"] or ""), QTableWidgetItem(p["proceso"] or "")]
             for c, item in enumerate(cells):
                 if p["state"] == netprobe.ACCEPTED:
-                    item.setBackground(QColor("#CCFBF1"))
+                    item.setBackground(QColor(PALETTE["highlight"]))
                 self.table.setItem(r, c, item)
         self.table.setSortingEnabled(True)
         self.table.resizeColumnsToContents()
@@ -300,7 +300,7 @@ class ServicesTab(ConnectedSection):
             cells[2].setForeground(QColor(color if s["existe"] else PALETTE["error"]))
             for c, item in enumerate(cells):
                 if s.get("practica"):
-                    item.setBackground(QColor("#CCFBF1"))
+                    item.setBackground(QColor(PALETTE["highlight"]))
                 self.table.setItem(r, c, item)
         self.table.resizeColumnsToContents()
 

@@ -283,6 +283,26 @@ def resource_summary(session: Session) -> list[OpResult]:
     return [cpu_usage(session), ram_usage(session), storage(session)]
 
 
+def _live_body(interval_ms: int) -> str:
+    return (f"$cpu = & {{ {_cpu_body(interval_ms)} }}\n$ram = & {{ {_RAM} }}\n" + r"""
+$d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'"
+[pscustomobject]@{
+    cpu = $cpu.porcentaje; instante = $cpu.fin
+    ram_total = [long]$ram.total_kib * 1024; ram_libre = [long]$ram.libre_kib * 1024
+    disco = $d.DeviceID; disco_total = $d.Size; disco_libre = $d.FreeSpace
+}
+""")
+
+
+def live_sample(session: Session) -> OpResult:
+    """Lectura silenciosa para el panel en vivo: una sola llamada (CPU, RAM y disco del sistema).
+    NO se registra en el historial: no es una operación del estudiante (las acciones 6, 7 y 8 sí)."""
+    op = OpResult(6, "Lectura del panel en vivo", params={"intervalo_ms": 500})
+    if run_body(session, op, _live_body(500), timeout_s=45):
+        op.verified = op.data.get("cpu") is not None
+    return op.finish()
+
+
 def _hms(iso: str | None) -> str:
     try:
         return datetime.fromisoformat(iso).strftime("%H:%M:%S.%f")[:-3]  # type: ignore[arg-type]

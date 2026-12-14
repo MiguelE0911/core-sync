@@ -3,11 +3,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtCore import QPointF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import (
-    QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMainWindow,
-    QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QApplication, QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QListWidget, QListWidgetItem, QMainWindow,
+    QProgressBar, QPushButton, QSizePolicy, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app import APP_NAME, APP_VERSION
@@ -16,13 +16,14 @@ from core.result import OpResult
 from core.units import gib, pct
 from ops import monitor
 from ui.about_page import AboutPage
+from ui.autosync import AutoSync
 from ui.connection_page import ConnectionPage
 from ui.files_page import FilesPage
 from ui.history_page import HistoryPage
 from ui.monitor_page import MonitorPage
 from ui.network_page import NetworkPage
 from ui.widgets import hms
-from ui.theme import StatusBadge
+from ui.theme import PALETTE, THEMES, StatusBadge, apply_theme
 from ui.workers import busy, run_async
 
 RESOURCES = Path(__file__).resolve().parent.parent / "resources"
@@ -46,15 +47,47 @@ class Header(QWidget):
         self.ctx.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.badge = StatusBadge()
         self.badge.setMaximumWidth(340)
+        self.sync = QLabel(); self.sync.setObjectName("muted")
+        self.theme = QComboBox()
+        for key, label in THEMES.items():
+            self.theme.addItem(f"Tema: {label}", key)
+        self.theme.setCurrentIndex(max(0, self.theme.findData(session.config.ui.theme)))
+        self.theme.setToolTip("Apariencia de CoreSync. Algunos colores ya mostrados se actualizan al refrescar "
+                              "cada sección. El informe HTML siempre es claro.")
+        self.theme.currentIndexChanged.connect(self._theme_changed)
         left = QVBoxLayout(); left.addWidget(self.title); left.addWidget(self.ctx)
+        top_right = QHBoxLayout(); top_right.addStretch(); top_right.addWidget(self.badge); top_right.addWidget(self.theme)
+        right = QVBoxLayout(); right.addLayout(top_right)
+        right.addWidget(self.sync, 0, Qt.AlignmentFlag.AlignRight)
         lay = QHBoxLayout(self); lay.setContentsMargins(18, 10, 18, 10)
-        lay.addLayout(left, 1); lay.addWidget(self.badge)
+        lay.addLayout(left, 1); lay.addLayout(right)
         session.connection_changed.connect(self.refresh)
         session.config_changed.connect(self.refresh)
         self.refresh()
 
     def set_title(self, text: str) -> None:
         self.title.setText(text)
+
+    def _theme_changed(self, _i: int) -> None:
+        mode = self.theme.currentData()
+        self.session.config.ui.theme = mode
+        try:
+            self.session.config.save()
+        except OSError:
+            pass
+        apply_theme(QApplication.instance(), mode)
+        self.refresh()
+        self.session.config_changed.emit()  # las secciones vuelven a pintar sus estados con la paleta nueva
+
+    def set_sync(self, pending: int, error: str) -> None:
+        if pending == 0:
+            self.sync.setText("Historial en BOSGAME: al día")
+            self.sync.setStyleSheet(f"color: {PALETTE['ok']};")
+        else:
+            self.sync.setText(f"Historial: {pending} operación(es) pendientes de subir")
+            self.sync.setStyleSheet(f"color: {PALETTE['warn']};")
+        self.sync.setToolTip(("Último intento: " + error) if error else
+                             "Tras cada operación se sube lo pendiente a actividad.csv de BOSGAME, sin duplicar.")
 
     def refresh(self, *_args) -> None:
         s, c = self.session.config.student, self.session.config.connection
@@ -115,6 +148,43 @@ class ConnectionBanner(QWidget):
         self.setVisible(False)
 
 
+class Sparkline(QWidget):
+    """Tendencia de la CPU (0-100 %) de las últimas lecturas del panel en vivo."""
+
+    def __init__(self, size: int = 20):
+        super().__init__()
+        self.size = size
+        self.values: list[float] = []
+        self.setMinimumHeight(46)
+        self.setToolTip("Tendencia de la CPU de BOSGAME (últimas lecturas del panel en vivo)")
+
+    def add(self, v: float) -> None:
+        self.values = (self.values + [max(0.0, min(100.0, v))])[-self.size:]
+        self.update()
+
+    def clear(self) -> None:
+        self.values = []
+        self.update()
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        w, h = self.width(), self.height()
+        p.setPen(QPen(QColor(PALETTE["border"]), 1))
+        p.drawRect(0, 0, w - 1, h - 1)
+        if len(self.values) < 2:
+            p.setPen(QColor(PALETTE["muted"]))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "Esperando lecturas…")
+            return
+        step = (w - 8) / (self.size - 1)
+        x0 = w - 4 - step * (len(self.values) - 1)
+        pts = QPolygonF([QPointF(x0 + i * step, h - 4 - (h - 8) * v / 100) for i, v in enumerate(self.values)])
+        p.setPen(QPen(QColor(PALETTE["teal"]), 2))
+        p.drawPolyline(pts)
+        p.setPen(QColor(PALETTE["muted"]))
+        p.drawText(6, 14, f"{self.values[-1]:.0f} %")
+
+
 class DashboardPage(QWidget):
     def __init__(self, session: Session):
         super().__init__()
@@ -145,14 +215,85 @@ class DashboardPage(QWidget):
         self.res_status = StatusBadge()
         self.btn_res = QPushButton("Actualizar resumen"); self.btn_res.clicked.connect(self.refresh_resources)
         rf.addRow("CPU", self.cpu_bar); rf.addRow("RAM", self.ram_bar); rf.addRow("Disco del sistema", self.disk_bar)
+        self.spark = Sparkline()
+        rf.addRow("Tendencia CPU", self.spark)
         rf.addRow(self.res_when)
         row = QHBoxLayout(); row.addWidget(self.btn_res); row.addWidget(self.res_status, 1); rf.addRow(row)
+        # Panel en vivo: lecturas silenciosas (no se registran); «Actualizar resumen» sí registra 6, 7 y 8.
+        ui = session.config.ui
+        self.live = QCheckBox("Actualizar automáticamente cada"); self.live.setChecked(ui.auto_refresh)
+        self.live_s = QSpinBox(); self.live_s.setRange(5, 300); self.live_s.setSuffix(" s"); self.live_s.setValue(ui.auto_refresh_s)
+        self.live.setToolTip("Lecturas en vivo de CPU, RAM y disco. No se registran en el historial: "
+                             "para dejar constancia usa «Actualizar resumen».")
+        live_row = QHBoxLayout(); live_row.addWidget(self.live); live_row.addWidget(self.live_s); live_row.addStretch()
+        rf.addRow(live_row)
+        self.live.toggled.connect(self._live_changed)
+        self.live_s.valueChanged.connect(self._live_changed)
+        self._sampling = False
+        self.live_timer = QTimer(self); self.live_timer.timeout.connect(self._tick)
 
         top = QHBoxLayout(); top.addWidget(self.g, 1); top.addWidget(self.g_res, 1)
         lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(g2, 1)
         session.connection_changed.connect(self.refresh)
+        session.connection_changed.connect(lambda up: self._live_changed())
         session.operation_recorded.connect(self.add_op)
         self.refresh()
+        self._live_changed()
+
+    # -- panel en vivo -----------------------------------------------------------
+    def _live_changed(self, *_args) -> None:
+        ui = self.session.config.ui
+        if (ui.auto_refresh, ui.auto_refresh_s) != (self.live.isChecked(), self.live_s.value()):
+            ui.auto_refresh, ui.auto_refresh_s = self.live.isChecked(), self.live_s.value()
+            try:
+                self.session.config.save()
+            except OSError:
+                pass
+        self.live_s.setEnabled(self.live.isChecked())
+        if self.live.isChecked() and self.session.connected:
+            self.live_timer.start(self.live_s.value() * 1000)
+            if self.isVisible():
+                self._tick()
+        else:
+            self.live_timer.stop()
+            if not self.session.connected:
+                self.spark.clear()
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        if self.live_timer.isActive():
+            self._tick()
+
+    def _tick(self) -> None:
+        # Solo con la página a la vista, con sesión y sin otra lectura en curso (no satura BOSGAME).
+        if self._sampling or not self.isVisible() or not self.session.connected:
+            return
+        self._sampling = True
+        run_async(monitor.live_sample, self.session, on_done=self._show_live, on_fail=self._live_fail, track=False)
+
+    def _live_fail(self, _e: Exception) -> None:
+        self._sampling = False
+
+    def _show_live(self, op: OpResult) -> None:
+        self._sampling = False
+        if op.error or not isinstance(op.data, dict):
+            self.res_when.setText(f"Panel en vivo: sin lectura ({op.error or 'sin datos'}).")
+            return
+        d = op.data
+        cpu = d.get("cpu")
+        if cpu is not None:
+            self._set(self.cpu_bar, cpu, f"{cpu} %")
+            self.spark.add(float(cpu))
+        total, free = d.get("ram_total") or 0, d.get("ram_libre") or 0
+        if total:
+            p = pct(total - free, total)
+            self._set(self.ram_bar, p, f"{p} % · {gib(total - free)} de {gib(total)}")
+        if d.get("disco_total"):
+            used = d["disco_total"] - (d.get("disco_libre") or 0)
+            p = pct(used, d["disco_total"])
+            self._set(self.disk_bar, p, f"{d['disco']} {p} % · libre {gib(d.get('disco_libre'))}")
+        self.res_when.setText(f"En vivo · última lectura en BOSGAME a las {hms(d.get('instante'))} "
+                              f"(cada {self.live_s.value()} s, no se registra). Detalle en Monitoreo.")
 
     def refresh(self, *_args) -> None:
         r, c = self.session.remote, self.session.config.connection
@@ -272,6 +413,9 @@ class MainWindow(QMainWindow):
         # Sin conexión configurada, se abre directamente en Conexión.
         self.nav.setCurrentRow(0 if session.config.connection.address else 1)
         session.start_watchdog()
+        self.autosync = AutoSync(session)
+        self.autosync.state_changed.connect(self.header.set_sync)
+        self.header.set_sync(self.autosync.pending(), "")
 
     def _reconnect(self) -> None:
         self.nav.setCurrentRow(1)

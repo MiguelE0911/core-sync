@@ -19,7 +19,7 @@ class HistoryPage(ConnectedSection):
     COLS = [("inicio", "Inicio"), ("accion", "Acción"), ("nombre_accion", "Nombre"), ("resultado", "Resultado"),
             ("ejecutada", "Ejecutada"), ("verificada", "Verificada"), ("_sync", "Sincronizada"),
             ("destino", "Destino"), ("evidencia", "Evidencia"), ("mensaje", "Mensaje"), ("error", "Error")]
-    COLORS = {"verificado": PALETTE["ok"], "ejecutado": PALETTE["warn"], "error": PALETTE["error"]}
+    COLORS = {"verificado": "ok", "ejecutado": "warn", "error": "error"}  # claves de PALETTE
 
     def __init__(self, session: Session):
         super().__init__(session)
@@ -75,7 +75,7 @@ class HistoryPage(ConnectedSection):
                 else:
                     item = QTableWidgetItem(r.get(key, ""))
                     if key == "resultado" and r.get(key) in self.COLORS:
-                        item.setForeground(QColor(self.COLORS[r[key]]))
+                        item.setForeground(QColor(PALETTE[self.COLORS[r[key]]]))
                     elif key in ("ejecutada", "verificada"):
                         yes = r.get(key) == "sí"
                         item.setText("✔ sí" if yes else "✖ no")

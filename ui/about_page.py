@@ -96,7 +96,8 @@ class AboutPage(QWidget):
                             "combinan siempre símbolo, texto y color:", muted=True))
         legend = QGridLayout(); legend.setHorizontalSpacing(14)
         for i, (key, meaning) in enumerate(STATUS_MEANING.items()):
-            sym, color = STATUS[key]
+            sym, ckey = STATUS[key]
+            color = PALETTE[ckey]
             legend.addWidget(_label(f"<span style='color:{color}; font-weight:600'>{sym} {key.capitalize()}</span>",
                                     rich=True), i // 2, (i % 2) * 2)
             legend.addWidget(_label(meaning, muted=True), i // 2, (i % 2) * 2 + 1)

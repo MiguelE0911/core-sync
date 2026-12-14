@@ -19,7 +19,7 @@ from app.config import AppConfig, ConfigError
 from app.session import Session
 from ui import dialogs
 from ui.main_window import RESOURCES, MainWindow, app_icon
-from ui.theme import QSS
+from ui.theme import QSS, apply_theme
 
 
 def smoke_test(app: QApplication, out: Path) -> int:
@@ -62,6 +62,7 @@ def main() -> int:
     except ConfigError as e:
         dialogs.warn(None, APP_NAME, "No se pudo leer la configuración.", f"{e}\n\nSe usará una configuración nueva.")
         config = AppConfig()
+    apply_theme(app, config.ui.theme)
     session = Session(config)
     win = MainWindow(session)
     win.show()

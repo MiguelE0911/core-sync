@@ -12,6 +12,7 @@ Sincronización idempotente:
 from __future__ import annotations
 
 import csv
+import threading
 import uuid
 
 from app import APP_NAME, APP_VERSION
@@ -87,8 +88,16 @@ Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue
         pass
 
 
+_SYNC_LOCK = threading.Lock()  # la sincronización automática y la manual (acción 24) nunca se solapan
+
+
 def sync_pass(session: Session) -> dict:
     """Sube las filas pendientes sin duplicar. Devuelve el resumen; lanza SyncError si no se pudo."""
+    with _SYNC_LOCK:
+        return _sync_pass(session)
+
+
+def _sync_pass(session: Session) -> dict:
     log = session.log
     pending = log.pending_ids()
     if not pending:
