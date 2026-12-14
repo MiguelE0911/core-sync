@@ -1,5 +1,7 @@
 # Plan de desarrollo — CoreSync (Proyecto Semestral App Multipropósito)
 
+> **Actualización (diciembre de 2026, manual definitivo del semestral):** la acción 15 se eliminó (24 acciones, numeración original) y BOSGAME-SRV se administra por **PSRP sobre WinRM (5985) + SMB (445)** con una cuenta estándar. CoreSync usa ese mecanismo por defecto (`remote/psrp_backend.py`) y conserva SSH como alternativa. Este documento recoge el plan original.
+
 ## Contexto
 El enunciado (`Semestral - App multiuso.md`) pide una app de escritorio para Windows que monitoree y administre **de forma remota** el mini PC BOSGAME por red local, con 25 acciones obligatorias, evidencias verificables guardadas en BOSGAME, un ciclo de diagnóstico, cierre y restauración del puerto de práctica, y transferencias con métricas reales e integridad. El repo está vacío (solo el enunciado). Nombre: **CoreSync**.
 
@@ -97,7 +99,7 @@ Después del cierre se repite `Get-NetTCPConnection` y la prueba TCP (un timeout
    - Tipografía Segoe UI del sistema: no se redistribuyen fuentes.
    - Créditos en `app/credits.py`, verificados contra los metadatos por `tests/test_credits.py`.
    - Un solo `.exe` con `tools/build.py`: pruebas, PyInstaller, autoprueba `--smoke-test` del ejecutable empaquetado y SHA-256.
-   - Documentación en `docs/` (MANUAL, FICHA_PRODUCTO, MATRIZ_25_ACCIONES, LICENCIAS_TERCEROS y la plantilla USO_IA), con capturas generadas por `tools/capturas.py`.
+   - Documentación en `docs/` (MANUAL, FICHA_PRODUCTO, MATRIZ_24_ACCIONES, LICENCIAS_TERCEROS y la plantilla USO_IA), con capturas generadas por `tools/capturas.py`.
 
 **Preparación de BOSGAME (documentar en el manual):** habilitar la capacidad OpenSSH Server, servicio `sshd` en automático, regla de firewall en el 22 y una cuenta con permisos de administrador. Para la defensa: una sesión SSH con una cuenta administradora obtiene un token elevado, sin el filtrado de UAC.
 

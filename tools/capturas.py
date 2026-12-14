@@ -32,7 +32,7 @@ from ui.files_page import BackupTab, ExplorerTab, FilesPage  # noqa: E402
 from ui.history_page import HistoryPage  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 from ui.monitor_page import CpuRamTab  # noqa: E402
-from ui.network_page import NetworkPage, PortLabTab, PortsTab  # noqa: E402
+from ui.network_page import NetworkPage, PortsTab, ServicesTab  # noqa: E402
 from ui import dialogs, toast  # noqa: E402
 from ui.theme import QSS, apply_theme  # noqa: E402
 from ui.widgets import ConnectedSection  # noqa: E402
@@ -79,8 +79,8 @@ def main() -> None:
     dialogs.confirm = lambda *a, **k: True
     dialogs.info = dialogs.warn = dialogs.error = lambda *a, **k: None
     dialogs.timeout_retry = lambda *a, **k: False
-    cfg = AppConfig(connection=ConnectionConfig(address="127.0.0.1", username="laboratorio"),
-                    lab=LabConfig(base_path=str(DEMO / "Laboratorio"), tcp_range_start=8000, tcp_range_end=8010,
+    cfg = AppConfig(connection=ConnectionConfig(address="127.0.0.1", username="BOSGAME-SRV\\Semestral", host_name="BOSGAME"),
+                    lab=LabConfig(base_path=str(DEMO / "Laboratorio"), tcp_ports="445, 5985, 8005",
                                   practice_port=8005, practice_service="", services_to_query=["sshd", "Winmgmt", "Spooler"],
                                   tcp_timeout_s=0.5, ping_count=4),
                     student=StudentConfig(full_name="Operador Demo", group="1A", student_id="EDemo"),
@@ -122,15 +122,13 @@ def main() -> None:
     cpu = w.findChild(CpuRamTab)
     cpu.measure_cpu(); settle(cpu); cpu.btn_ram.click(); settle(cpu)
     shot(2, "03_monitoreo_cpu_ram", 1, type(w.stack.widget(2)))
-    # Red: puertos y puerto de práctica
+    # Red: puertos autorizados y servicios (la acción 15 se eliminó del semestral)
     ports = w.findChild(PortsTab)
     ports.local_buttons[0].click(); settle(ports)
     shot(3, "04_puertos", 2, NetworkPage)
-    lab = w.findChild(PortLabTab)
-    lab.btn_initial.click(); settle(lab)
-    lab.btn_explore.click(); settle(lab)
-    lab.option.setCurrentIndex(0); lab.btn_preview.click(); lab.btn_exec.click(); settle(lab)
-    shot(3, "05_puerto_practica", 4, NetworkPage)
+    svc = w.findChild(ServicesTab)
+    svc.query(); settle(svc)
+    shot(3, "05_servicios", 3, NetworkPage)
     # Archivos
     ex = w.findChild(ExplorerTab)
     ex.rel = "Archivos"

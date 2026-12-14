@@ -127,7 +127,7 @@ class ConnectionPage(QWidget):
             f.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
             return f
 
-        c_remote = fluent.Card("Equipo remoto", "Dirección de BOSGAME y puerto del servidor SSH.", "monitor")
+        c_remote = fluent.Card("Equipo remoto", "Dirección de BOSGAME, puerto (WinRM 5985 o SSH 22) y recurso compartido SMB.", "monitor")
         f1 = form()
         _row(f1, "Nombre esperado", self.host_name)
         _row(f1, "IP o nombre DNS", self.address, help_for("address"))
@@ -179,7 +179,7 @@ class ConnectionPage(QWidget):
         # -- botones (barra de comandos fija abajo) --
         self.btn_connect = fluent.button("Conectar", "connect", "accent")
         self.btn_test = fluent.button("Probar conexión", "test")
-        self.btn_test.setToolTip("Comprueba red, SSH, credenciales y PowerShell sin abrir ni cambiar la sesión. "
+        self.btn_test.setToolTip("Comprueba red, puerto, credenciales, PowerShell remoto y recurso SMB sin abrir ni cambiar la sesión. "
                                  "Usa los datos del formulario aunque no estén guardados.")
         self.btn_save = fluent.button("Guardar configuración", "save")
         self.btn_prepare = fluent.button("Preparar carpeta personal", "new_folder", "subtle")

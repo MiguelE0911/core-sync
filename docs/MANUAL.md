@@ -12,11 +12,28 @@ Autor: Miguel Aparicio · Versión 1.0.0
 
 | Elemento | Requisito |
 |---|---|
-| Cliente | Windows 10 u 11 de 64 bits. Probado en Windows 11 Home Single Language (compilación 26300). |
-| Equipo remoto | BOSGAME con Windows, **OpenSSH Server** activo y Windows PowerShell 5.1 |
-| Red | El cliente y BOSGAME en la misma red local; puerto SSH (22 por defecto) permitido en el firewall de BOSGAME |
-| Cuenta remota | Usuario de BOSGAME con contraseña. Para administrar servicios (acciones 14 y 15) debe ser **administrador**. |
-| Internet | No es necesario durante el uso |
+| Cliente | Windows 10 u 11 de 64 bits con puerto Ethernet (o adaptador USB–Ethernet). Probado en Windows 11 Home Single Language (compilación 26300). No necesita Internet ni instalar nada más: el ejecutable incluye todas las bibliotecas. |
+| Equipo remoto | BOSGAME-SRV con Windows, **WinRM** (PowerShell Remoting, TCP 5985) y **uso compartido de archivos SMB** (TCP 445). Alternativa: OpenSSH Server (TCP 22). |
+| Cuenta remota | Una cuenta **estándar** basta (p. ej. `BOSGAME-SRV\Semestral`): CoreSync no pide ni usa privilegios de administrador. Para la acción 14 la cuenta debe tener permiso sobre el servicio autorizado (p. ej. SemestralTCP). |
+| Red | Cliente y BOSGAME en la misma LAN. Puertos 445, 5985 y el del servicio autorizado (p. ej. 18080) permitidos en BOSGAME. |
+| Internet | No es necesario. |
+
+### Configuración IPv4 del cliente (laboratorio sin puerta de enlace)
+Configuración → Red e Internet → Ethernet → Asignación de IP → Editar → Manual (o `ncpa.cpl` → Ethernet → Propiedades → IPv4):
+
+| Campo | Valor |
+|---|---|
+| IP | La dirección individual asignada (p. ej. 192.168.10.1xx) |
+| Máscara / prefijo | 255.255.255.0 / 24 |
+| Puerta de enlace y DNS | Vacíos |
+| Otros adaptadores | Deshabilitados (solo el Ethernet conectado al switch) |
+
+Comprobación previa desde PowerShell del cliente:
+```powershell
+ipconfig
+Test-Connection <IP de BOSGAME> -Count 2
+445,5985,18080 | ForEach-Object { Test-NetConnection <IP de BOSGAME> -Port $_ -InformationLevel Quiet }
+```
 
 ## 2. Instalación
 
@@ -41,20 +58,14 @@ py -3.11 -m venv .venv
 ```
 Ejecuta las pruebas, genera el icono y la información de versión, empaqueta con PyInstaller, **autoprueba el ejecutable** (`--smoke-test`) y deja `dist\CoreSync-<versión>-win64.exe` con su SHA-256.
 
-## 3. Preparar BOSGAME (una sola vez, como administrador)
+## 3. Cómo se conecta CoreSync (sin preparar nada en el cliente)
 
-```powershell
-Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
-Set-Service sshd -StartupType Automatic; Start-Service sshd
-Get-NetFirewallRule -Name *OpenSSH* | Select Name, Enabled
-```
+- **Comandos: PSRP sobre WinRM** (biblioteca `pypsrp`), TCP 5985, HTTP con **cifrado de mensajes NTLM/Negotiate**. PSRP crea una sesión de PowerShell en BOSGAME; WinRM es el canal. **No se usa pywinrm/WinRS.** No hace falta configurar `TrustedHosts` en el cliente (eso solo lo exige el cliente de PowerShell de Windows).
+- **Archivos: SMB** (biblioteca `smbprotocol`), TCP 445, con la misma cuenta. La carpeta base del servidor (p. ej. `C:\Laboratorio`) corresponde al recurso compartido (`\\<IP>\Laboratorio`): CoreSync traduce las rutas automáticamente. Las rutas UNC de solo lectura (p. ej. `\\<IP>\EvaluacionSemestral`) se leen directamente por SMB desde el cliente.
+- **Cuenta estándar:** una cuenta sin administrador conectada en remoto no puede usar WMI/CIM, los contadores de rendimiento ni enumerar todos los servicios. CoreSync lo detecta en la primera consulta y usa alternativas equivalentes (API de Windows, registro, .NET, `sc.exe`, `netstat`), e indica la **fuente** de cada dato.
+- **Alternativa SSH + SFTP** (Conexión → Avanzado → Mecanismo): para equipos con OpenSSH Server (puerto 22). La primera conexión muestra la huella del servidor para confirmarla.
 
-- Una sesión SSH con una cuenta **administradora** recibe un token elevado (sin el filtrado de UAC), por eso las acciones 14 y 15 funcionan sin «Ejecutar como administrador».
-- Para ensayar la acción 15 antes de la evaluación puedes crear un servicio de práctica con `docs/practica/servicio_practica.ps1` (ver sección 5.4).
-- Huella del servidor (para confirmarla en la primera conexión):
-  ```powershell
-  ssh-keygen -lf C:\ProgramData\ssh\ssh_host_ed25519_key.pub
-  ```
+Para ensayar en casa con una máquina virtual que imite a BOSGAME-SRV (cuenta estándar, WinRM, recursos SMB y servicio autorizado en 18080), ver `docs/PRUEBAS_LAB.md` y el script `docs/practica/preparar_bosgame_srv.ps1`.
 
 ## 4. Primer uso
 
@@ -62,13 +73,13 @@ Get-NetFirewallRule -Name *OpenSSH* | Select Name, Enabled
 
 Al abrir CoreSync aparece una **pantalla de inicio** con el logo mientras se prepara la ventana.
 
-1. **Conexión y operador** (acción 1): la pantalla está organizada en tarjetas. En **Equipo remoto** y **Credenciales** escribe el nombre esperado (`BOSGAME`), la IP, el puerto SSH, el usuario y la contraseña (el icono del ojo la muestra u oculta). Marca «Guardar contraseña…» si quieres que se guarde en el **Administrador de credenciales de Windows**; nunca se guarda en archivos. Los campos se **validan mientras escribes**: un dato inválido se marca en rojo con la explicación debajo, y «Guardar» y «Conectar» se desactivan hasta corregirlo.
-2. Completa los **parámetros del laboratorio** definidos por el administrador (tarjeta plegable): carpeta base, rango TCP autorizado, servicio y puerto de práctica, servicios a consultar. Los tiempos de espera están en **Avanzado**. Nada de esto está fijado en el código.
+1. **Conexión y operador** (acción 1): la pantalla está organizada en tarjetas. En **Equipo remoto** y **Credenciales** escribe el nombre esperado (p. ej. `BOSGAME-SRV`), la IP, el puerto (5985), el **recurso SMB** (`Laboratorio`), el usuario calificado (p. ej. `BOSGAME-SRV\Semestral`) y la contraseña (el icono del ojo la muestra u oculta). Marca «Guardar contraseña…» si quieres que se guarde en el **Administrador de credenciales de Windows**; nunca se guarda en archivos. Los campos se **validan mientras escribes**: un dato inválido se marca en rojo con la explicación debajo, y «Guardar» y «Conectar» se desactivan hasta corregirlo.
+2. Completa los **parámetros del laboratorio** definidos por el administrador (tarjeta plegable): carpeta base, **puertos TCP autorizados** (p. ej. `445, 5985, 18080`), servicio y puerto autorizados (p. ej. `SemestralTCP` / `18080`) y servicios a consultar (p. ej. `SemestralTCP, WinRM, LanmanServer`). Los tiempos de espera están en **Avanzado**. Nada de esto está fijado en el código.
 3. Completa **Operador** (nombre, grupo, identificador): identifica a quien ejecuta y firma cada operación. La carpeta personal será `<carpeta base>\<identificador>`.
 4. **Guardar configuración** → queda registrada como acción 1 (se relee y se comprueba).
-5. **Probar conexión** (opcional, acción 3): comprueba por etapas dirección, puerto TCP, SSH y huella, usuario y contraseña, PowerShell remoto (nombre del equipo y privilegios) y carpeta base, **sin abrir sesión** y con los datos del formulario aunque no estén guardados. Cada etapa indica qué corregir.
-6. **Conectar** (acción 3). La primera vez se muestra la huella SHA-256 del servidor: compárala con la de BOSGAME antes de aceptarla. Si el equipo responde con otro nombre, CoreSync lo advierte.
-7. **Preparar carpeta personal** (acción 4) y **Registrar identificación** (acción 2) → crea `Archivos, Respaldos, Restaurados, Evidencias, Informes, Temporales`, `actividad.csv` e `identificacion.txt`.
+5. **Probar conexión** (opcional, acción 3): comprueba por etapas dirección, puerto (5985), autenticación PSRP, PowerShell remoto (nombre del equipo y tipo de cuenta), recurso SMB y carpeta base, **sin abrir sesión** y con los datos del formulario aunque no estén guardados. Cada etapa indica qué corregir.
+6. **Conectar** (acción 3): abre la sesión PSRP y la sesión SMB con la misma cuenta. Si el equipo responde con otro nombre, CoreSync lo advierte. (Con SSH, la primera vez se confirma la huella del servidor.)
+7. **Preparar carpeta personal** (acción 4) y **Registrar identificación** (acción 2) → crea `Archivos, Respaldos, Restaurados, Evidencias, Informes, Temporales`, `actividad.csv` e `identificacion.txt`. El identificador no admite separadores ni `..` (p. ej. `APARICIO_MIGUEL`).
 
 Los botones **Conectar**, **Probar conexión** y **Guardar** están en la barra fija de abajo; el resultado de cada operación queda en el registro **Actividad** (clic en una entrada para ver el detalle).
 
@@ -98,36 +109,34 @@ Los estados combinan símbolo, texto y color: **✔ Verificado** (ejecutada y co
 ### 5.2 Monitoreo (acciones 5–9)
 ![CPU y RAM](capturas/03_monitoreo_cpu_ram.png)
 
-| Pestaña | Acción | Cómo obtiene los datos |
+| Pestaña | Acción | Cómo obtiene los datos (con WMI · sin WMI, cuenta estándar) |
 |---|---|---|
-| Sistema | 5 | `Win32_ComputerSystem`, `Win32_OperatingSystem`, `Win32_Processor`; los campos vacíos se muestran como «No disponible» |
-| CPU y RAM | 6, 7 | CPU con dos muestras de `Win32_PerfRawData_PerfOS_Processor` (no depende del idioma); «Generar carga de prueba» crea procesos de carga en BOSGAME para demostrar la variación. RAM en GiB desde `Win32_OperatingSystem` |
-| Almacenamiento | 8 | `Win32_LogicalDisk` contrastado con `Get-Volume` |
-| Procesos | 9 | `Get-Process` con % de CPU medido en un intervalo; filtro para localizar los procesos de prueba |
+| Sistema | 5 | `Win32_ComputerSystem/OperatingSystem/Processor` · registro (`CurrentVersion`, `CentralProcessor`, `BIOS`), .NET y `GetPhysicallyInstalledSystemMemory`. Lo que no se pueda obtener se muestra como «No disponible» |
+| CPU y RAM | 6, 7 | CPU con dos muestras separadas por el intervalo: `Win32_PerfRawData_PerfOS_Processor` · `GetSystemTimes` (API de Windows); ambos independientes del idioma. «Generar carga de prueba» crea procesos de carga para demostrar la variación y **Detener carga** los termina. RAM: `Win32_OperatingSystem` · `ComputerInfo` (GlobalMemoryStatusEx), en GiB |
+| Almacenamiento | 8 | `Win32_LogicalDisk` contrastado con `Get-Volume` · `System.IO.DriveInfo` contrastado con `GetDiskFreeSpaceEx` |
+| Procesos | 9 | `Get-Process` con % de CPU medido en un intervalo; los procesos de prueba se reconocen por su línea de comandos o, sin WMI, por los PID que registró la carga |
+
+Cada consulta indica su **fuente** en el historial y en el informe.
 
 ### 5.3 Red y servicios (acciones 10–14)
 ![Puertos TCP](capturas/04_puertos.png)
 
-- **Red (10)**: interfaces, IP, máscara/prefijo, MAC, puerta de enlace, DNS y DHCP; marca la interfaz por la que llega la sesión.
-- **Conectividad (11)**: ICMP, prueba TCP al puerto SSH y, con sesión, un comando por SSH; cada uno con su método y tiempo, y un **veredicto** con color: verde (responde por todos los métodos), ámbar (accesible por TCP/SSH con el ping filtrado) o rojo (sin respuesta). **Un ping sin respuesta no significa que BOSGAME esté apagado**: Windows bloquea ICMP por defecto. Para permitirlo en BOSGAME: `New-NetFirewallRule -DisplayName "CoreSync ICMPv4 eco" -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow`.
-- **Puertos TCP (12)**: examina **solo** el rango autorizado. *Aceptado* = completó la conexión; *rechazado* = BOSGAME respondió con RST; *indeterminado* = sin respuesta (no prueba nada). Con sesión se contrasta con los puertos en escucha dentro de BOSGAME.
-- **Servicios (13, 14)**: estado real de los servicios elegidos (nunca se deduce por el puerto). **«Elegir servicios…»** muestra todos los servicios de BOSGAME con buscador y casillas (también se puede añadir uno por nombre). Iniciar, detener y reiniciar **solo** el servicio de práctica autorizado; se comprueba el estado posterior y se indica qué operaciones se demostraron.
+![Servicios](capturas/05_servicios.png)
 
-### 5.4 Puerto de práctica (acción 15)
-![Puerto de práctica](capturas/05_puerto_practica.png)
+- **Red (10)**: interfaces, IP, máscara/prefijo, MAC, puerta de enlace, DNS y DHCP; marca la interfaz por la que llega la sesión. Fuente: `Get-NetAdapter`/`Get-NetIPAddress` o, sin WMI, `System.Net.NetworkInformation`.
+- **Conectividad (11)**: ICMP, prueba TCP al puerto de la sesión (5985) y, con sesión, un comando de PowerShell remoto; cada uno con su método y tiempo, y un **veredicto** con color: verde (responde por todos los métodos), ámbar (accesible por TCP o por la sesión con el ping filtrado) o rojo (sin respuesta). **Un ping sin respuesta no significa que BOSGAME esté apagado**: Windows bloquea ICMP por defecto. Para permitirlo en BOSGAME: `New-NetFirewallRule -DisplayName "CoreSync ICMPv4 eco" -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow`.
+- **Puertos TCP (12)**: examina **solo** los puertos autorizados (p. ej. `445, 5985, 18080`; también admite rangos como `8000-8010`). *Aceptado* = completó la conexión; *rechazado* = BOSGAME respondió con RST; *indeterminado* = sin respuesta (no prueba nada). Con sesión se contrasta con los puertos en escucha dentro de BOSGAME (`Get-NetTCPConnection` o, sin WMI, `netstat -ano`).
+- **Servicios (13, 14)**: estado real de los servicios elegidos (nunca se deduce por el puerto). Cada servicio se consulta por su nombre; si la cuenta no tiene permiso sobre uno (p. ej. WinRM o LanmanServer con una cuenta estándar) se indica «Sin permiso de consulta», que no es lo mismo que «no existe». **«Elegir servicios…»** muestra todos los servicios de BOSGAME con buscador y casillas (también se puede añadir uno por nombre). Iniciar, detener y reiniciar **solo** el servicio autorizado (p. ej. `SemestralTCP`, puerto 18080); se comprueba el estado posterior y, en el reinicio, que cambió el PID. Servicios de infraestructura como `WinRM` o `LanmanServer` no se pueden configurar como servicio de práctica. Recuerda: un servicio *Running* no garantiza por sí solo que su puerto sea accesible; compruébalo con la pestaña Puertos TCP.
 
-Sigue la secuencia del enunciado; la aplicación **no elige la solución**:
+### 5.4 Cerrar turno
+Al terminar (Panel principal o Conexión → **Cerrar turno**), una lista de verificación deja BOSGAME listo para el siguiente turno:
 
-1. **Guardar estado inicial** (evidencia en `Evidencias`).
-2. **Explorar rango** e identificar el puerto que acepta conexiones y su PID.
-3. Elegir una instrucción del menú, **Ver instrucción** (se muestra exactamente lo que se ejecutará) y **Ejecutar**:
-   1. Consultar puertos en escucha · 2. Consultar proceso o servicio (PID o nombre) · 3. Detener el servicio de práctica · 4. Terminar el PID validado · 5. Restaurar.
-   La opción 4 solo termina un PID que escucha en el puerto de práctica o es el proceso del servicio autorizado (se valida también en BOSGAME); nunca `sshd` ni la propia sesión.
-4. **Verificar cierre**: dos lecturas separadas 5 s y prueba TCP desde el cliente. Si el proceso reaparece, CoreSync avisa: hay que detener el servicio (opción 3).
-5. **Guardar evidencia de corrección** (instrucción, salida y comprobaciones) — obligatorio antes de restaurar.
-6. **Restaurar y comprobar**: servicio activo, puerto en escucha, accesible desde el cliente y SSH operativo. Solo entonces aparece **«Laboratorio listo»**.
+1. El servicio autorizado queda en **Running** (si estaba detenido, se inicia con la acción 14 y se verifica).
+2. Su puerto es **accesible** desde el cliente (prueba TCP).
+3. El **historial se sincroniza** y se genera el **informe** (local y en BOSGAME).
+4. Se **cierran las conexiones** WinRM/SMB (o SSH/SFTP).
 
-Para ensayar: en BOSGAME, como administrador, `.\servicio_practica.ps1 -Accion Instalar -Puerto 8005` (añade `-AutoReinicio` para ensayar el caso de reinicio automático) y configura servicio `CoreSyncPractica` y puerto `8005`.
+Cada paso queda en el historial. La acción 15 del enunciado original (diagnóstico y cierre del puerto por PID) se eliminó del semestral; CoreSync ya no la muestra y la numeración de las demás acciones se conserva.
 
 ### 5.5 Archivos y mantenimiento (acciones 16–23 y 25)
 ![Transferencia](capturas/06_archivos_transferencia.png)
@@ -145,7 +154,7 @@ Para ensayar: en BOSGAME, como administrador, `.\servicio_practica.ps1 -Accion I
   - La restauración va a `Restaurados\<id>` sin tocar los originales y compara archivo por archivo (coincide / difiere / falta / extra). Además avisa de los archivos **añadidos o modificados en el origen después del respaldo** (no están en él). Un zip modificado o dañado se rechaza.
   - **Devolver al origen** (después de una restauración verificada): copia los archivos restaurados a su carpeta original, por ejemplo un PDF borrado de `Temporales`. Solo copia los que faltan y comprueba su SHA-256 contra el manifiesto. Los que existen con otro contenido quedan como *conflicto* y solo se sobrescriben si lo eliges. Nunca borra nada del origen, y la copia de `Restaurados` se conserva.
 - **Temporales (23)**: analiza solo `Temporales`, muestra candidatos y tamaños; tras marcar y confirmar, borra y registra el espacio realmente liberado y los fallos.
-- **Ruta revelada (25)**: escribe la ruta de origen en BOSGAME indicada por el administrador (admite espacios). Se listan **carpetas y archivos** en solo lectura: doble clic en una carpeta para entrar y «Subir un nivel» para volver (nunca por encima de la unidad o del recurso compartido). El archivo elegido se descarga a `Documentos\CoreSync\Recuperados` y se comprueba que el original no cambió (hash, tamaño y fecha).
+- **Ruta revelada (25)**: escribe la ruta de origen en BOSGAME indicada por el administrador (admite espacios; p. ej. la ruta UNC `\\\\<IP>\\EvaluacionSemestral\\…`, que se lee por SMB desde el cliente). Se listan **carpetas y archivos** en solo lectura: doble clic en una carpeta para entrar y «Subir un nivel» para volver (nunca por encima de la unidad o del recurso compartido). El archivo elegido se descarga a `Documentos\CoreSync\Recuperados` y se comprueba que el original no cambió (hash, tamaño y fecha).
 
 ### 5.6 Historial e informes (acción 24)
 ![Historial](capturas/08_historial.png)
@@ -154,7 +163,7 @@ Para ensayar: en BOSGAME, como administrador, `.\servicio_practica.ps1 -Accion I
 - La tabla se filtra con los **chips** (Todos, Verificado, Ejecutado, Error, Pendiente de subir) y con la búsqueda. Al seleccionar una fila, el **panel de detalle** muestra la operación completa (horas con zona, ejecutada/verificada, parámetros, origen, destino, mensaje, error y evidencia) con botones para copiar el `op_id` o el detalle y abrir la evidencia local.
 - **Sincronizar** añade a `actividad.csv` de la carpeta personal solo las filas que faltan (por `op_id`): nunca se duplica. Sin conexión las filas quedan **pendientes** y se suben al reconectar.
 - **Sincronización automática**: unos segundos después de cada operación, CoreSync sube sola lo pendiente (mismo mecanismo, sin duplicar y sin registrar filas propias). La cabecera indica si el historial de BOSGAME está al día.
-- **Generar informe** guarda el historial y crea un informe HTML (resumen, matriz de las 25 acciones, errores, evidencias y operaciones) en local y en `Informes` de BOSGAME, verificado con SHA-256.
+- **Generar informe** guarda el historial y crea un informe HTML (resumen, matriz de las 24 acciones con su numeración original, errores, evidencias y operaciones) en local y en `Informes` de BOSGAME, verificado con SHA-256.
 
 ### 5.7 Acerca de
 ![Acerca de](capturas/09_acerca_de.png)
@@ -167,7 +176,7 @@ Autor, versión, propósito, compatibilidad, identidad visual y créditos con li
 |---|---|
 | Configuración (sin contraseñas) | `%APPDATA%\CoreSync\config.json` |
 | Contraseña | Administrador de credenciales de Windows (`CoreSync`) |
-| Huellas SSH aceptadas | `%APPDATA%\CoreSync\known_hosts` |
+| Huellas SSH aceptadas (solo mecanismo SSH) | `%APPDATA%\CoreSync\known_hosts` |
 | Historial, descargas, recuperados, evidencias e informes locales | `Documentos\CoreSync\` |
 | En BOSGAME | `<carpeta base>\<identificador>\` con `actividad.csv`, `identificacion.txt` y subcarpetas |
 
@@ -175,18 +184,18 @@ Autor, versión, propósito, compatibilidad, identidad visual y créditos con li
 
 | Mensaje o síntoma | Causa probable | Qué hacer |
 |---|---|---|
-| «Sin respuesta dentro del tiempo de espera» | IP incorrecta, BOSGAME en otra red, firewall | Comprueba la IP con `ipconfig` en BOSGAME y usa la pestaña Conectividad; un ping fallido no implica equipo apagado |
-| «Conexión rechazada en el puerto 22» | `sshd` detenido o puerto distinto | En BOSGAME: `Get-Service sshd`, `Start-Service sshd`; revisa el puerto configurado |
-| «Autenticación rechazada» | Usuario o contraseña incorrectos | Revisa el usuario (`equipo\usuario` o cuenta local) y vuelve a escribir la contraseña |
+| «Sin respuesta de IP:5985 dentro del tiempo de espera» | IP incorrecta, cable o switch, firewall | Revisa la IP fija del cliente (`ipconfig`) y la de BOSGAME; usa la pestaña Conectividad. Un ping fallido no implica equipo apagado |
+| «…:5985 rechazó la conexión» | WinRM detenido en BOSGAME o puerto distinto | Avisa al administrador del equipo; revisa el puerto configurado (5985 para PSRP, 22 para SSH) |
+| «Autenticación rechazada» | Usuario o contraseña incorrectos | Usa el usuario calificado (`BOSGAME-SRV\Semestral`) y vuelve a escribir la contraseña |
+| «La cuenta no tiene permiso…» | La cuenta no puede usar PowerShell remoto o el recurso | Comprueba con el administrador que la cuenta pertenece al grupo de administración remota y tiene acceso al recurso SMB. No eleves privilegios |
+| «Falta el recurso compartido SMB» / errores SMB | Recurso mal escrito o puerto 445 bloqueado | Revisa «Recurso SMB» (p. ej. `Laboratorio`) y `Test-NetConnection <IP> -Port 445` |
+| «Sin permiso de consulta» en un servicio | Servicio de infraestructura protegido para cuentas estándar | Es lo esperado (p. ej. WinRM, LanmanServer); solo se administra el servicio autorizado |
 | «La huella del equipo cambió» | BOSGAME reinstalado o equipo distinto | Verifícalo con el administrador del equipo; si es legítimo, borra la línea de `%APPDATA%\CoreSync\known_hosts` |
 | «El equipo responde como …» | La IP apunta a otro equipo | Corrige la IP antes de operar |
-| «… requiere una cuenta administradora» | Usuario sin privilegios | Usa una cuenta del grupo Administradores de BOSGAME |
-| «El comando superó N s sin terminar» | BOSGAME lento u ocupado (PowerShell tarda en arrancar) | Pulsa «Reintentar con más tiempo» o sube «Espera de comandos» en Conexión y operador |
-| «Se perdió la sesión con BOSGAME» | Red caída, equipo reiniciado o `sshd` detenido | Pulsa «Reconectar» en el banner; usa «Probar conexión» para ver en qué etapa falla |
+| «El comando superó N s sin terminar» | BOSGAME lento u ocupado | Pulsa «Reintentar con más tiempo» o sube «Espera de comandos» en Conexión y operador |
+| «Se perdió la sesión con BOSGAME» | Red caída, equipo reiniciado o WinRM detenido | Pulsa «Reconectar» en el banner; usa «Probar conexión» para ver en qué etapa falla |
 | La carga de CPU de prueba no termina o BOSGAME responde lento | Procesos de carga vivos | Pulsa **Detener carga** (Monitoreo → CPU y RAM). Los procesos de carga corren con prioridad baja y se autodetienen al acabar su tiempo. Si la aplicación no responde, ver «Detener la carga a mano» más abajo |
-| «El PID N ya no existe» (acción 15, opción 4) | El servicio se detuvo o reinició y cambió de PID | Pulsa «Detectar PID» y vuelve a ver la instrucción |
-| Puerto «indeterminado» | El firewall descarta paquetes | No prueba cierre ni apertura; contrástalo con la sesión SSH (columna «Escucha en BOSGAME») |
-| «El puerto volvió a abrirse con el PID …» | El servicio reinicia el proceso | Detén el servicio de práctica (opción 3) |
+| Puerto «indeterminado» | El firewall descarta paquetes | No prueba cierre ni apertura; contrástalo con la sesión remota (columna «Escucha en BOSGAME») |
 | «Ya existe … No se sobrescribió» | Nombre existente | Acepta sobrescribir o cambia el nombre |
 | «Espacio insuficiente en BOSGAME» | Disco lleno | Libera espacio (pestaña Temporales) |
 | Archivo `.part` en Descargas | Descarga interrumpida | Repite la descarga; el `.part` es incompleto |
@@ -197,20 +206,23 @@ Autor, versión, propósito, compatibilidad, identidad visual y créditos con li
 
 ## 8. Fundamentos (para la defensa)
 
-- **Cliente y equipo remoto**: CoreSync corre en el equipo del operador; todos los comandos se ejecutan en BOSGAME por SSH (`powershell -EncodedCommand`). Solo las sondas de conectividad y puertos se miden desde el cliente, porque eso es lo que se quiere demostrar.
-- **Conectividad y autenticación**: llegar al puerto 22 (TCP aceptado) no implica credenciales válidas; son pasos distintos con mensajes distintos.
-- **Puerto y servicio / PID y proceso**: un puerto lo abre un proceso (PID); ese proceso puede pertenecer a un servicio. CoreSync relaciona puerto → PID → proceso → servicio con `Get-NetTCPConnection`, `Get-Process` y `Win32_Service`.
+- **Cliente y servidor**: CoreSync corre en el equipo del operador; los comandos se ejecutan en BOSGAME por **PSRP** (PowerShell Remoting) y los archivos viajan por **SMB**. Solo las sondas de conectividad y puertos se miden desde el cliente, porque eso es lo que se quiere demostrar.
+- **WinRM y PSRP**: WinRM (WS-Management, TCP 5985) es el canal; PSRP define cómo se crean las sesiones de PowerShell y se intercambian instrucciones y resultados. Con HTTP, los mensajes van cifrados por NTLM/Negotiate. No se usa WinRS (pywinrm).
+- **Conectividad y autenticación**: llegar al puerto 5985 (TCP aceptado) no implica credenciales válidas; son pasos distintos con mensajes distintos (ver «Probar conexión»).
+- **Puerto y servicio / PID y proceso**: un puerto lo abre un proceso (PID); ese proceso puede pertenecer a un servicio. Un servicio *Running* no garantiza que su puerto sea accesible: son comprobaciones distintas.
+- **Permisos**: la cuenta del laboratorio es estándar. En una sesión remota no puede usar WMI ni enumerar servicios, pero sí abrir el servicio autorizado; CoreSync usa alternativas sin WMI y nunca intenta elevar privilegios.
 - **Solicitada frente a comprobada**: «Ejecutado» significa que la instrucción se realizó; «Verificado» que además se comprobó el estado real (por ejemplo, el servicio quedó `Running` o el hash del archivo coincide).
-- **Transferencia e integridad**: se mide la transferencia real con el callback de SFTP y se compara SHA-256 en ambos extremos.
+- **Transferencia e integridad**: se mide la transferencia real por bloques (SMB) y se compara SHA-256 en ambos extremos; un archivo `.part` es incompleto.
+- **Doble salto**: una sesión remota autenticada con NTLM no puede abrir a su vez rutas de red; por eso las rutas UNC (acción 25) se leen por SMB desde el cliente.
 - **Respaldo y restauración**: el respaldo guarda un manifiesto con hashes; la restauración se valida contra él archivo por archivo.
-- **Permisos y elevación**: por SSH una cuenta administradora obtiene un token elevado; una cuenta estándar no puede administrar servicios y CoreSync lo indica.
 
 ### Detener la carga a mano
-El shell remoto de OpenSSH en Windows es `cmd.exe`: si el comando lleva `|` hay que enviarlo **codificado**. Desde PowerShell en su equipo:
+Si la aplicación no responde, desde PowerShell en el cliente (con PSRP, en una sesión de PowerShell remota):
 
 ```powershell
-$c = @'
-Get-CimInstance Win32_Process | Where-Object CommandLine -like '*CoreSyncCarga*' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-'@
-ssh usuario@IP ("powershell -NoProfile -EncodedCommand " + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c)))
+$cred = Get-Credential "BOSGAME-SRV\Semestral"
+Invoke-Command -ComputerName <IP> -Credential $cred -ScriptBlock {
+    Get-Content "$env:TEMP\CoreSyncCarga.pids" -ErrorAction SilentlyContinue |
+        ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue } }
 ```
+(`Invoke-Command` con una IP requiere haber añadido BOSGAME a `TrustedHosts` del cliente; ver el manual del laboratorio. Los procesos de carga se detienen solos al acabar su tiempo.)

@@ -6,8 +6,16 @@ Generado a partir de `app/credits.py` (la misma lista que muestra «Acerca de»)
 |---|---|---|---|---|
 | PySide6 (Qt for Python) | 6.8.1 | LGPL-3.0 | Interfaz gráfica | https://doc.qt.io/qtforpython-6/ |
 | shiboken6 | 6.8.1 | LGPL-3.0 | Enlace Python-Qt | https://doc.qt.io/qtforpython-6/shiboken6/ |
-| paramiko | 3.5.0 | LGPL-2.1 | SSH y SFTP | https://www.paramiko.org/ |
-| cryptography | 50.0.2 | Apache-2.0 o BSD-3-Clause | Criptografía de SSH | https://cryptography.io/ |
+| pypsrp | 0.9.1 | MIT | PowerShell Remoting (PSRP) sobre WinRM | https://github.com/jborean93/pypsrp |
+| smbprotocol | 1.17.0 | MIT | Archivos por SMB (smbclient) | https://github.com/jborean93/smbprotocol |
+| pyspnego | 0.13.0 | MIT | Autenticación NTLM/Negotiate | https://github.com/jborean93/pyspnego |
+| requests | 2.34.2 | Apache-2.0 | Transporte HTTP de WinRM | https://requests.readthedocs.io/ |
+| urllib3 | 2.8.0 | MIT | Dependencia de requests | https://urllib3.readthedocs.io/ |
+| idna | 3.22 | BSD-3-Clause | Dependencia de requests | https://github.com/kjd/idna |
+| certifi | 2026.11.20 | MPL-2.0 | Dependencia de requests | https://github.com/certifi/python-certifi |
+| charset-normalizer | 3.5.3 | MIT | Dependencia de requests | https://github.com/jawah/charset_normalizer |
+| paramiko | 3.5.0 | LGPL-2.1 | SSH y SFTP (mecanismo alternativo) | https://www.paramiko.org/ |
+| cryptography | 50.0.2 | Apache-2.0 o BSD-3-Clause | Criptografía de NTLM, SMB y SSH | https://cryptography.io/ |
 | bcrypt | 5.0.0 | Apache-2.0 | Dependencia de paramiko | https://github.com/pyca/bcrypt |
 | PyNaCl | 1.6.2 | Apache-2.0 | Dependencia de paramiko | https://github.com/pyca/pynacl |
 | cffi | 2.1.1 | MIT-0 | Dependencia de cryptography | https://cffi.readthedocs.io/ |

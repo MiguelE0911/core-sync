@@ -636,6 +636,6 @@ class MainWindow(QMainWindow):
             anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
     def closeEvent(self, event) -> None:
-        # Cerrar la sesión remota libera transporte y canales SFTP.
+        # Cerrar la sesión remota libera WinRM/SMB (o SSH/SFTP).
         self.session.backend.close()
         super().closeEvent(event)
