@@ -7,3 +7,7 @@ dist/
 .pytest_cache/
 # datos locales de ejecución (nunca credenciales en el repo)
 local_data/
+
+# Material del docente con credenciales del laboratorio: no se distribuye ni se sube al repositorio
+docs/Manual_Semestral_Organizacion_Computadoras.md
+docs/Infraestructura LAN del Semestral.png

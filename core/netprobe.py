@@ -78,6 +78,14 @@ def scan_range(host: str, start: int, end: int, timeout_s: float = 1.5, workers:
         return list(pool.map(lambda p: tcp_probe(host, p, timeout_s), ports))
 
 
+def scan_ports(host: str, ports: list[int], timeout_s: float = 1.5, workers: int = 32) -> list[TcpProbe]:
+    """Examina SOLO la lista de puertos autorizados (p. ej. 445, 5985, 18080), en paralelo."""
+    if not ports or any(not 1 <= p <= 65535 for p in ports):
+        raise ValueError("Lista de puertos no válida.")
+    with ThreadPoolExecutor(max_workers=max(1, min(workers, len(ports)))) as pool:
+        return list(pool.map(lambda p: tcp_probe(host, p, timeout_s), ports))
+
+
 # -- ICMP -----------------------------------------------------------------------
 class _IpOptionInformation(ctypes.Structure):
     _fields_ = [("Ttl", ctypes.c_ubyte), ("Tos", ctypes.c_ubyte), ("Flags", ctypes.c_ubyte),

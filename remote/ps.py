@@ -82,6 +82,30 @@ try {{
 }}"""
 
 
+_WRAPPER_PSRP = """$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+try {{
+    $__data = & {{
+{body}
+    }}
+    [pscustomobject]@{{ ok = $true; data = $__data }} | ConvertTo-Json -Depth 8 -Compress
+}} catch {{
+    [pscustomobject]@{{
+        ok = $false
+        error = $_.Exception.Message
+        category = [string]$_.CategoryInfo.Category
+        exception = $_.Exception.GetType().FullName
+    }} | ConvertTo-Json -Compress
+}}"""
+
+
+def wrap_psrp(body: str) -> str:
+    """Envoltorio para PSRP: sin [Console] ni `exit`, que no existen o cortan la sesión remota.
+    El resultado viaja como un único texto JSON en la salida del pipeline."""
+    indented = "\n".join("        " + line for line in body.strip("\n").splitlines())
+    return _WRAPPER_PSRP.format(body=indented)
+
+
 def wrap(body: str) -> str:
     indented = "\n".join("        " + line for line in body.strip("\n").splitlines())
     return _WRAPPER.format(body=indented)
@@ -152,3 +176,63 @@ def as_list(value: Any) -> list:
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
+
+
+# Alternativas SIN WMI. Una cuenta estándar conectada por PSRP (inicio de sesión de red) no puede usar
+# WMI/CIM ni los contadores de rendimiento. Cada consulta intenta primero CIM y, si se le deniega, usa
+# estas funciones (API de Windows vía Add-Type, registro, .NET, sc.exe y netstat), e indica la fuente.
+PS_NOWMI_FN = r"""
+# WMI denegado se descubre una sola vez por sesión: cada rechazo de CIM tarda segundos. En PSRP la sesión
+# (runspace) se reutiliza, así que tras el primer «Acceso denegado» todo va directo a la alternativa.
+function Get-CimInstance {
+    if ($global:CsNoWmi) { throw 'Acceso denegado (WMI no disponible para esta cuenta)' }
+    try { CimCmdlets\Get-CimInstance @args }
+    catch { if ($_.Exception.Message -match 'denegado|denied|0x80070005') { $global:CsNoWmi = $true }; throw }
+}
+# Mismo atajo para los cmdlets basados en CIM (módulo fijo: sin Get-Command, que carga módulos y tarda segundos).
+function Get-NetAdapter {
+    if ($global:CsNoWmi) { throw 'Acceso denegado (WMI no disponible para esta cuenta)' }
+    try { NetAdapter\Get-NetAdapter @args } catch { if ($_.Exception.Message -match 'denegado|denied') { $global:CsNoWmi = $true }; throw }
+}
+function Get-NetTCPConnection {
+    if ($global:CsNoWmi) { throw 'Acceso denegado (WMI no disponible para esta cuenta)' }
+    try { NetTCPIP\Get-NetTCPConnection @args } catch { if ($_.Exception.Message -match 'denegado|denied') { $global:CsNoWmi = $true }; throw }
+}
+function Get-Volume {
+    if ($global:CsNoWmi) { throw 'Acceso denegado (WMI no disponible para esta cuenta)' }
+    try { Storage\Get-Volume @args } catch { if ($_.Exception.Message -match 'denegado|denied') { $global:CsNoWmi = $true }; throw }
+}
+function Use-CsNative {
+    if (-not ('CoreSync.Native' -as [type])) {
+        # Sin here-string: el envoltorio indenta el cuerpo y PowerShell exige su cierre en la columna 1.
+        $def = '[DllImport("kernel32.dll")] public static extern bool GetSystemTimes(out long idle, out long kernel, out long user); ' +
+               '[DllImport("kernel32.dll")] public static extern bool GetPhysicallyInstalledSystemMemory(out long kb); ' +
+               '[DllImport("kernel32.dll")] public static extern ulong GetTickCount64(); ' +
+               '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool GetDiskFreeSpaceEx(string dir, out ulong avail, out ulong total, out ulong free);'
+        Add-Type -Namespace CoreSync -Name Native -MemberDefinition $def
+    }
+}
+function Get-SvcPid([string]$n) {
+    try { return [int](Get-CimInstance Win32_Service -Filter "Name='$n'" -ErrorAction Stop).ProcessId } catch { }
+    $m = sc.exe queryex $n | Select-String -Pattern '^\s*PID\s*:\s*(\d+)' | Select-Object -First 1
+    if ($m) { [int]$m.Matches[0].Groups[1].Value } else { 0 }
+}
+function Get-Listeners([int[]]$ports) {
+    $rows = $null
+    try {
+        $rows = @(Get-NetTCPConnection -State Listen -ErrorAction Stop | ForEach-Object {
+            [pscustomobject]@{ puerto = [int]$_.LocalPort; direccion = $_.LocalAddress; pid = [int]$_.OwningProcess } })
+    } catch {
+        # netstat no depende del idioma para esto: un socket en escucha tiene como remoto 0.0.0.0:0 o [::]:0.
+        $rows = @(netstat -ano | ForEach-Object {
+            if ($_ -match '^\s*TCP\s+(\S+):(\d+)\s+(0\.0\.0\.0:0|\[::\]:0)\s+\S+\s+(\d+)\s*$') {
+                [pscustomobject]@{ puerto = [int]$Matches[2]; direccion = $Matches[1].Trim('[', ']'); pid = [int]$Matches[4] }
+            } })
+    }
+    @($rows | Where-Object { -not $ports -or $ports -contains $_.puerto } | ForEach-Object {
+        $p = Get-Process -Id $_.pid -ErrorAction SilentlyContinue
+        [pscustomobject]@{ puerto = $_.puerto; direccion = $_.direccion; pid = $_.pid
+                           proceso = if ($p) { $p.ProcessName } else { $null } } } |
+      Sort-Object puerto, direccion -Unique)
+}
+"""

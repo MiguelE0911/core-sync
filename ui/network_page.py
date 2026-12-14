@@ -89,10 +89,10 @@ class ConnectivityTab(ConnectedSection):
         g = QGroupBox("Resultado por método")
         f = QFormLayout(g); f.setVerticalSpacing(10)
         f.addRow("ICMP (ping)", self.l_icmp)
-        f.addRow("TCP al puerto SSH", self.l_tcp)
-        f.addRow("Sesión SSH", self.l_ssh)
+        f.addRow("TCP al puerto de la sesión", self.l_tcp)
+        f.addRow("Sesión remota", self.l_ssh)
         self.table = make_table(["Eco", "Resultado", "Tiempo (ms)", "TTL"], "Pulsa «Comprobar conectividad».", "network")
-        note = QLabel("Las pruebas se hacen desde este equipo (cliente) hacia BOSGAME y no requieren sesión SSH. "
+        note = QLabel("Las pruebas se hacen desde este equipo (cliente) hacia BOSGAME y no requieren sesión remota. "
                       "Un ping sin respuesta no demuestra que BOSGAME esté apagado: Windows bloquea ICMP por defecto. "
                       "Para permitirlo, en BOSGAME (PowerShell como administrador): New-NetFirewallRule -DisplayName "
                       "\"CoreSync ICMPv4 eco\" -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow")
@@ -140,8 +140,7 @@ class ConnectivityTab(ConnectedSection):
                            f"Método: {t['metodo']}")
         s = d["ssh"]
         self.l_ssh.setText("No hay sesión activa (no se probó)." if not s else
-                           (f"Sesión SSH activa · {s['equipo']} contesta por PowerShell en {s['ms']} ms "
-                            "(el tiempo incluye arrancar PowerShell en BOSGAME)" if s["ok"]
+                           (f"Sesión remota activa · {s['equipo']} contesta por PowerShell en {s['ms']} ms" if s["ok"]
                             else f"Sin respuesta: {s['error']}")
                            + (f"\nMétodo: {s['metodo']}" if s else ""))
         reps = i["respuestas"]
@@ -172,7 +171,7 @@ class PortsTab(ConnectedSection):
         self.table.setSortingEnabled(True)
         note = QLabel("Solo se examina el rango autorizado de la configuración. Aceptado = completó la conexión; "
                       "rechazado = BOSGAME respondió con RST; indeterminado = sin respuesta en el tiempo de espera "
-                      "(no prueba nada). Con sesión SSH se contrasta con los puertos en escucha dentro de BOSGAME.")
+                      "(no prueba nada). Con sesión remota se contrasta con los puertos en escucha dentro de BOSGAME.")
         note.setObjectName("muted"); note.setWordWrap(True)
         top = QHBoxLayout(); top.addWidget(btn); top.addWidget(self.range); top.addWidget(self.status, 1)
         lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(note); lay.addWidget(self.summary)
@@ -183,7 +182,7 @@ class PortsTab(ConnectedSection):
 
     def _update_range(self) -> None:
         l, c = self.session.config.lab, self.session.config.connection
-        self.range.setText(f"{c.address or '(sin destino)'} · puertos {l.tcp_range_start}–{l.tcp_range_end} · "
+        self.range.setText(f"{c.address or '(sin destino)'} · puertos autorizados {l.ports_text()} · "
                            f"espera {l.tcp_timeout_s:g} s")
 
     def show(self, op: OpResult) -> None:
@@ -574,6 +573,7 @@ class NetworkPage(QWidget):
         tabs.addTab(fluent.scrolled(ConnectivityTab(session)), "Conectividad")
         tabs.addTab(fluent.scrolled(PortsTab(session)), "Puertos TCP")
         tabs.addTab(fluent.scrolled(ServicesTab(session)), "Servicios")
-        tabs.addTab(fluent.scrolled(PortLabTab(session)), "Puerto de práctica")
+        # La acción 15 (diagnóstico y cierre del puerto por PID) se eliminó del semestral: la pestaña ya no se
+        # muestra; PortLabTab y ops/port_lab.py se conservan por si se reactiva.
         QVBoxLayout(self).addWidget(tabs)
 

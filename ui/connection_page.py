@@ -3,14 +3,14 @@ from __future__ import annotations
 
 from pydantic import ValidationError
 from PySide6.QtWidgets import (
-    QCheckBox, QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
+    QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit,
     QHeaderView, QInputDialog, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 
 from app.config import (
-    AppConfig, ConnectionConfig, LabConfig, StudentConfig, delete_password, load_password, save_password,
+    DEFAULT_PORT, MECHANISMS, AppConfig, ConnectionConfig, LabConfig, StudentConfig, delete_password, load_password, save_password,
 )
 from app.session import Session
 from core.paths import PathValidationError, personal_root
@@ -77,7 +77,15 @@ class ConnectionPage(QWidget):
         self.host_name = QLineEdit()
         self.address = QLineEdit(); self.address.setPlaceholderText("p. ej. 192.168.1.50")
         self.port = QSpinBox(); self.port.setRange(1, 65535)
-        self.username = QLineEdit()
+        self.mechanism = QComboBox()
+        for key, label in MECHANISMS.items():
+            self.mechanism.addItem(label, key)
+        self.mechanism.setToolTip("PSRP (WinRM, puerto 5985) + SMB (445) es el mecanismo de BOSGAME-SRV. "
+                                  "SSH + SFTP queda como alternativa para otros equipos.")
+        self.mechanism.currentIndexChanged.connect(lambda _i: self._mechanism_changed())
+        self.smb_share = QLineEdit(); self.smb_share.setPlaceholderText("p. ej. Laboratorio")
+        self.smb_share.setToolTip("Recurso compartido SMB que corresponde a la carpeta base (\\\\IP\\Laboratorio).")
+        self.username = QLineEdit(); self.username.setPlaceholderText("p. ej. BOSGAME-SRV\\Semestral")
         self.password = QLineEdit(); self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.password.setPlaceholderText("Se toma del Administrador de credenciales si está guardada")
         self._eye = self.password.addAction(fluent.icon("eye"), QLineEdit.ActionPosition.TrailingPosition)
@@ -90,8 +98,8 @@ class ConnectionPage(QWidget):
         self.cmd_timeout.setToolTip("Tiempo mínimo que se espera la respuesta de cada comando en BOSGAME. "
                                     "Súbelo si el equipo es lento; al agotarse se ofrece reintentar con el doble.")
         self.base_path = QLineEdit()
-        self.range_start = QSpinBox(); self.range_start.setRange(1, 65535)
-        self.range_end = QSpinBox(); self.range_end.setRange(1, 65535)
+        self.ports = QLineEdit(); self.ports.setPlaceholderText("p. ej. 445, 5985, 18080  o  8000-8010")
+        self.ports.setToolTip("Puertos TCP que se pueden examinar (acción 12): lista separada por comas y/o rangos.")
         self.practice_service = QLineEdit()
         self.practice_port = QSpinBox(); self.practice_port.setRange(0, 65535); self.practice_port.setSpecialValueText("(sin definir)")
         self.services = QLineEdit(); self.services.setPlaceholderText("Nombres separados por coma, p. ej. sshd, W3SVC")
@@ -102,7 +110,7 @@ class ConnectionPage(QWidget):
         self.group = QLineEdit()
         self.student_id = QLineEdit(); self.student_id.setPlaceholderText("p. ej. AMartinez")
         self.root_preview = QLabel(); self.root_preview.setObjectName("caption"); self.root_preview.setWordWrap(True)
-        for spin in (self.port, self.timeout, self.cmd_timeout, self.range_start, self.range_end, self.practice_port,
+        for spin in (self.port, self.timeout, self.cmd_timeout, self.practice_port,
                      self.cpu_interval, self.tcp_timeout, self.ping_count):
             spin.setMinimumWidth(120); spin.setMaximumWidth(160)
 
@@ -123,7 +131,11 @@ class ConnectionPage(QWidget):
         f1 = form()
         _row(f1, "Nombre esperado", self.host_name)
         _row(f1, "IP o nombre DNS", self.address, help_for("address"))
-        _row(f1, "Puerto SSH", self.port, help_for("port"))
+        _row(f1, "Puerto", self.port, help_for("port"))
+        self.smb_label = QLabel("Recurso SMB")
+        smb_box = QVBoxLayout(); smb_box.setSpacing(2); smb_box.setContentsMargins(0, 0, 0, 0)
+        smb_box.addWidget(self.smb_share); smb_box.addWidget(help_for("smb_share"))
+        f1.addRow(self.smb_label, smb_box)
         c_remote.add(f1)
 
         c_cred = fluent.Card("Credenciales", "La contraseña nunca se guarda en archivos ni en el historial.", "lock")
@@ -143,9 +155,8 @@ class ConnectionPage(QWidget):
 
         lab_body = QWidget(); f4 = form(); lab_body.setLayout(f4)
         _row(f4, "Carpeta base", self.base_path, help_for("base_path"))
-        rng = QHBoxLayout(); rng.addWidget(self.range_start); rng.addWidget(QLabel("a")); rng.addWidget(self.range_end); rng.addStretch()
-        rng_box = QVBoxLayout(); rng_box.setSpacing(2); rng_box.addLayout(rng); rng_box.addWidget(help_for("lab"))
-        f4.addRow("Rango TCP autorizado", rng_box)
+        rng_box = QVBoxLayout(); rng_box.setSpacing(2); rng_box.addWidget(self.ports); rng_box.addWidget(help_for("lab"))
+        f4.addRow("Puertos TCP autorizados", rng_box)
         _row(f4, "Servicio de práctica", self.practice_service, help_for("practice_service"))
         _row(f4, "Puerto de práctica", self.practice_port)
         _row(f4, "Servicios a consultar", self.services, help_for("services_to_query"))
@@ -153,6 +164,7 @@ class ConnectionPage(QWidget):
         c_lab.add(Collapsible("Parámetros del laboratorio", "definidos por el administrador", "settings", lab_body, True))
 
         adv_body = QWidget(); f5 = form(); adv_body.setLayout(f5)
+        _row(f5, "Mecanismo", self.mechanism)
         _row(f5, "Espera de conexión", self.timeout)
         _row(f5, "Espera de comandos", self.cmd_timeout)
         _row(f5, "Intervalo de CPU", self.cpu_interval)
@@ -183,6 +195,11 @@ class ConnectionPage(QWidget):
             bl.addWidget(b)
         bl.addStretch()
         bl.addWidget(self.btn_prepare); bl.addWidget(self.btn_identify)
+        self.btn_shift = fluent.button("Cerrar turno", "lock", "subtle")
+        self.btn_shift.setToolTip("Deja el servicio autorizado en Running con su puerto accesible, guarda historial e "
+                                  "informe y cierra las conexiones.")
+        self.btn_shift.clicked.connect(lambda: self.open_shift())
+        bl.addWidget(self.btn_shift)
 
         # -- resultados: etapas de «Probar conexión» y registro de actividad --
         self.stages = make_table(["Etapa", "Resultado", "ms", "Detalle"], "Pulsa «Probar conexión».", "test")
@@ -217,13 +234,19 @@ class ConnectionPage(QWidget):
         for w in (self.host_name, self.address, self.username, self.full_name, self.group, self.student_id,
                   self.base_path, self.practice_service, self.services):
             w.textChanged.connect(lambda *_: self._validate_live())
-        for w in (self.port, self.range_start, self.range_end, self.practice_port):
+        self.ports.textChanged.connect(lambda *_: self._validate_live())
+        self.smb_share.textChanged.connect(lambda *_: self._validate_live())
+        for w in (self.port, self.practice_port):
             w.valueChanged.connect(lambda *_: self._validate_live())
         session.connection_changed.connect(self._on_connection_changed)
         session.config_changed.connect(self._refresh_buttons)
         session.config_changed.connect(self._sync_services)
         self._validate_live()
         self._refresh_buttons()
+
+    def open_shift(self) -> None:
+        from ui.shift_dialog import ShiftDialog
+        ShiftDialog(self.session, self).exec()
 
     def _toggle_password(self) -> None:
         hidden = self.password.echoMode() == QLineEdit.EchoMode.Password
@@ -233,21 +256,16 @@ class ConnectionPage(QWidget):
     # -- validación en línea ---------------------------------------------------------
     _WIDGET_OF = {"address": "address", "port": "port", "username": "username", "full_name": "full_name",
                   "group": "group", "student_id": "student_id", "base_path": "base_path",
-                  "practice_service": "practice_service", "services_to_query": "services", "lab": "range_end"}
+                  "practice_service": "practice_service", "services_to_query": "services", "lab": "ports",
+                  "tcp_ports": "ports", "smb_share": "smb_share"}
 
     def _validate_live(self) -> None:
         """Marca en rojo los campos inválidos y explica por qué, mientras se escribe.
         Cada bloque (conexión, laboratorio, operador) se valida por separado para mostrar todos los errores."""
         errors: dict[str, str] = {}
         checks = (
-            lambda: ConnectionConfig(host_name=self.host_name.text().strip(), address=self.address.text(),
-                                     port=self.port.value(), username=self.username.text(),
-                                     timeout_s=self.timeout.value(), command_timeout_s=self.cmd_timeout.value()),
-            lambda: LabConfig(base_path=self.base_path.text(), tcp_range_start=self.range_start.value(),
-                              tcp_range_end=self.range_end.value(), practice_service=self.practice_service.text(),
-                              practice_port=self.practice_port.value() or None,
-                              services_to_query=self.services.text().split(","), cpu_interval_s=self.cpu_interval.value(),
-                              tcp_timeout_s=self.tcp_timeout.value(), ping_count=self.ping_count.value()),
+            lambda: ConnectionConfig(**self._conn_kwargs()),
+            lambda: LabConfig(**self._lab_kwargs()),
             lambda: StudentConfig(full_name=self.full_name.text(), group=self.group.text(),
                                   student_id=self.student_id.text()),
         )
@@ -258,6 +276,7 @@ class ConnectionPage(QWidget):
                 for err in e.errors():
                     loc = [str(x) for x in err["loc"]]
                     key = loc[0] if loc and loc[0] in self._WIDGET_OF else ("lab" if i == 1 else None)
+                    key = "lab" if key == "tcp_ports" else key
                     if key and key not in errors:
                         errors[key] = str(err["msg"]).removeprefix("Value error, ")
         self._form_errors = errors
@@ -276,34 +295,51 @@ class ConnectionPage(QWidget):
     # -- formulario <-> configuración ------------------------------------------
     def load_from(self, cfg: AppConfig) -> None:
         c, l, s = cfg.connection, cfg.lab, cfg.student
+        self.mechanism.blockSignals(True)
+        self.mechanism.setCurrentIndex(max(0, self.mechanism.findData(c.mechanism)))
+        self.mechanism.blockSignals(False)
         self.host_name.setText(c.host_name); self.address.setText(c.address); self.port.setValue(c.port)
+        self.smb_share.setText(l.smb_share)
         self.username.setText(c.username); self.timeout.setValue(c.timeout_s)
         self.cmd_timeout.setValue(c.command_timeout_s)
-        self.base_path.setText(l.base_path); self.range_start.setValue(l.tcp_range_start); self.range_end.setValue(l.tcp_range_end)
+        self.base_path.setText(l.base_path); self.ports.setText(l.ports_text())
         self.practice_service.setText(l.practice_service); self.practice_port.setValue(l.practice_port or 0)
         self.services.setText(", ".join(l.services_to_query)); self.cpu_interval.setValue(l.cpu_interval_s)
         self.tcp_timeout.setValue(l.tcp_timeout_s); self.ping_count.setValue(l.ping_count)
         self.full_name.setText(s.full_name); self.group.setText(s.group); self.student_id.setText(s.student_id)
         self.remember.setChecked(bool(c.address and c.username and load_password(c)))
         self._update_preview()
+        self._mechanism_visibility()
+
+    def _conn_kwargs(self) -> dict:
+        return dict(host_name=self.host_name.text().strip(), address=self.address.text(), port=self.port.value(),
+                    username=self.username.text(), timeout_s=self.timeout.value(),
+                    command_timeout_s=self.cmd_timeout.value(), mechanism=self.mechanism.currentData() or "psrp")
+
+    def _lab_kwargs(self) -> dict:
+        return dict(base_path=self.base_path.text(), smb_share=self.smb_share.text(), tcp_ports=self.ports.text(),
+                    practice_service=self.practice_service.text(), practice_port=self.practice_port.value() or None,
+                    services_to_query=self.services.text().split(","), cpu_interval_s=self.cpu_interval.value(),
+                    tcp_timeout_s=self.tcp_timeout.value(), ping_count=self.ping_count.value())
+
+    def _mechanism_visibility(self) -> None:
+        psrp = (self.mechanism.currentData() or "psrp") == "psrp"
+        self.smb_label.setVisible(psrp); self.smb_share.setVisible(psrp)
+
+    def _mechanism_changed(self) -> None:
+        """Al cambiar de mecanismo se propone su puerto (5985 para PSRP, 22 para SSH) si no se había personalizado."""
+        new = self.mechanism.currentData() or "psrp"
+        if self.port.value() in DEFAULT_PORT.values():
+            self.port.setValue(DEFAULT_PORT[new])
+        self._mechanism_visibility()
+        self._validate_live()
 
     def build_config(self) -> AppConfig:
         """Construye y valida la configuración. Lanza ValidationError si algo es inválido."""
-        return AppConfig(
-            connection=ConnectionConfig(
-                host_name=self.host_name.text().strip(), address=self.address.text(), port=self.port.value(),
-                username=self.username.text(), timeout_s=self.timeout.value(),
-                command_timeout_s=self.cmd_timeout.value()),
-            lab=LabConfig(
-                base_path=self.base_path.text(), tcp_range_start=self.range_start.value(),
-                tcp_range_end=self.range_end.value(), practice_service=self.practice_service.text(),
-                practice_port=self.practice_port.value() or None,
-                services_to_query=self.services.text().split(","), cpu_interval_s=self.cpu_interval.value(),
-                tcp_timeout_s=self.tcp_timeout.value(), ping_count=self.ping_count.value()),
-            student=StudentConfig(full_name=self.full_name.text(), group=self.group.text(),
-                                  student_id=self.student_id.text()),
-            local_dir=self.session.config.local_dir,
-        )
+        return AppConfig(connection=ConnectionConfig(**self._conn_kwargs()), lab=LabConfig(**self._lab_kwargs()),
+                         student=StudentConfig(full_name=self.full_name.text(), group=self.group.text(),
+                                               student_id=self.student_id.text()),
+                         ui=self.session.config.ui, local_dir=self.session.config.local_dir)
 
     def _update_preview(self) -> None:
         try:
@@ -486,6 +522,8 @@ class ConnectionPage(QWidget):
             self.btn_connect.setToolTip(tip_invalid)
         self.btn_test.setEnabled(not self._busy)
         self.btn_prepare.setEnabled(ready)
+        if hasattr(self, "btn_shift"):
+            self.btn_shift.setEnabled(connected and not self._busy)
         self.btn_identify.setEnabled(ready)
         tip = "" if ready else "Requiere conexión activa y datos completos del operador (guardados)."
         self.btn_prepare.setToolTip(tip); self.btn_identify.setToolTip(tip)

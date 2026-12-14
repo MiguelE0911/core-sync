@@ -15,20 +15,23 @@ from core.result import OpResult, now_local
 from records.activity import COLUMNS
 from remote.backend import ConnectParams, RemoteBackend, RemoteError, RemoteTimeout, UnknownHostKey
 from remote.ssh_backend import SSHBackend
-from remote.ps import ps_str, ps_str_array
+from remote.ps import PS_NOWMI_FN, ps_str, ps_str_array
 from ops.common import run_body
 
 SUBFOLDERS = ["Archivos", "Respaldos", "Restaurados", "Evidencias", "Informes", "Temporales"]
 
-_WHOAMI = r"""
+_WHOAMI = PS_NOWMI_FN + r"""
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 $admin = (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-$os = Get-CimInstance Win32_OperatingSystem
+$so = try { (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).Caption } catch {
+    # Sin WMI (cuenta estándar por PSRP): el registro; desde Windows 11 su ProductName sigue diciendo «Windows 10».
+    $r = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    if ([int]$r.CurrentBuildNumber -ge 22000) { $r.ProductName -replace 'Windows 10', 'Windows 11' } else { $r.ProductName } }
 [pscustomobject]@{
     equipo  = $env:COMPUTERNAME
     usuario = $id.Name
     admin   = $admin
-    so      = $os.Caption
+    so      = $so
     ps      = $PSVersionTable.PSVersion.ToString()
 }
 """
@@ -43,7 +46,8 @@ def record_config_saved(session: Session, remember_password: bool) -> OpResult:
     op = OpResult(1, "Configurar acceso", destination=str(AppConfig.path()),
                   params={"equipo": c.host_name, "direccion": c.address, "puerto": c.port, "usuario": c.username,
                           "carpeta_base": session.config.lab.base_path,
-                          "rango_tcp": f"{session.config.lab.tcp_range_start}-{session.config.lab.tcp_range_end}",
+                          "mecanismo": c.mechanism, "recurso_smb": session.config.lab.smb_share,
+                          "puertos_tcp": session.config.lab.ports_text(),
                           "contrasena_guardada": remember_password})
     op.executed = True
     try:
@@ -62,6 +66,12 @@ def record_config_saved(session: Session, remember_password: bool) -> OpResult:
 
 
 # -- Acción 3 ---------------------------------------------------------------
+def connect_params(cfg: AppConfig, password: str) -> ConnectParams:
+    c, lab = cfg.connection, cfg.lab
+    return ConnectParams(c.address, c.port, c.username, password, c.timeout_s,
+                         smb_share=lab.smb_share, base_path=lab.base_path)
+
+
 def connect(session: Session, password: str) -> OpResult:
     c = session.config.connection
     op = OpResult(3, "Conectar sesión remota",
@@ -69,7 +79,7 @@ def connect(session: Session, password: str) -> OpResult:
                           "usuario": c.username, "mecanismo": session.backend.name},
                   destination=f"{c.address}:{c.port}", command=_WHOAMI.strip())
     try:
-        session.backend.connect(ConnectParams(c.address, c.port, c.username, password, c.timeout_s))
+        session.backend.connect(connect_params(session.config, password))
         op.executed = True
         res = session.run_ps(_WHOAMI, timeout_s=30)
         if not res.ok:
@@ -87,7 +97,8 @@ def connect(session: Session, password: str) -> OpResult:
         else:
             op.verified = True
             op.message = (f"Autenticado como {session.remote.user} en {session.remote.computer_name} "
-                          f"({'administrador' if session.remote.is_admin else 'sin privilegios de administrador'}).")
+                          f"({'administrador' if session.remote.is_admin else 'cuenta estándar'}) por "
+                          f"{session.backend.name}.")
     except UnknownHostKey as e:
         # La interfaz debe pedir confirmación de la huella y reintentar.
         op.error = str(e)
@@ -140,14 +151,17 @@ def test_connection(session: Session, password: str, config: AppConfig | None = 
     def skip_from(names: list[str]) -> None:
         stages.extend(_stage(n, SKIP, "No se probó porque una etapa anterior falló.") for n in names)
 
-    later = ["Saludo SSH y huella", "Autenticación", "PowerShell remoto", "Carpeta base"]
+    psrp = c.mechanism == "psrp"
+    later = (["Autenticación PSRP", "PowerShell remoto", "Recurso SMB", "Carpeta base"] if psrp else
+             ["Saludo SSH y huella", "Autenticación", "PowerShell remoto", "Carpeta base"])
+    port_stage = f"Puerto {c.port} ({'WinRM' if psrp else 'SSH'})"
     if not c.address or not c.username:
         stages.append(_stage("Dirección", FAIL, "Indica la IP o el nombre del equipo y el usuario."))
-        skip_from(["Puerto TCP"] + later)
+        skip_from([port_stage] + later)
         return finish()
     if not password:
         stages.append(_stage("Contraseña", FAIL, "Escribe la contraseña (o guárdala en el Administrador de credenciales)."))
-        skip_from(["Puerto TCP"] + later)
+        skip_from([port_stage] + later)
         return finish()
 
     t0 = time.perf_counter()
@@ -156,22 +170,25 @@ def test_connection(session: Session, password: str, config: AppConfig | None = 
         stages.append(_stage("Dirección", OK, f"{c.address} se resuelve correctamente.", (time.perf_counter() - t0) * 1000))
     except socket.gaierror:
         stages.append(_stage("Dirección", FAIL, f"No se pudo resolver '{c.address}'. Usa la IP o revisa el nombre."))
-        skip_from(["Puerto TCP"] + later)
+        skip_from([port_stage] + later)
         return finish()
 
     probe = netprobe.tcp_probe(c.address, c.port, min(max(c.timeout_s, 1.0), 8.0))
+    service = "WinRM no está en marcha en BOSGAME" if psrp else "sshd no está en marcha"
     if probe.state == netprobe.ACCEPTED:
-        stages.append(_stage("Puerto TCP", OK, f"El puerto {c.port} acepta conexiones.", probe.ms))
+        stages.append(_stage(port_stage, OK, f"El puerto {c.port} acepta conexiones.", probe.ms))
     elif probe.state == netprobe.REFUSED:
-        stages.append(_stage("Puerto TCP", FAIL, f"El equipo respondió pero rechazó el puerto {c.port}: "
-                             "sshd no está en marcha o escucha en otro puerto.", probe.ms))
+        stages.append(_stage(port_stage, FAIL, f"El equipo respondió pero rechazó el puerto {c.port}: "
+                             f"{service} o escucha en otro puerto.", probe.ms))
         skip_from(later)
         return finish()
     else:
-        stages.append(_stage("Puerto TCP", FAIL, f"Sin respuesta en el puerto {c.port}: revisa la IP, la red y el "
+        stages.append(_stage(port_stage, FAIL, f"Sin respuesta en el puerto {c.port}: revisa la IP, la red y el "
                              "firewall. Un equipo encendido también puede filtrar el puerto.", probe.ms))
         skip_from(later)
         return finish()
+    if psrp:
+        return _test_psrp(cfg, password, stages, finish, skip_from, later, backend_factory)
 
     tmp = Path(tempfile.mkdtemp(prefix="coresync_prueba_"))
     known = tmp / "known_hosts"
@@ -205,48 +222,88 @@ def test_connection(session: Session, password: str, config: AppConfig | None = 
             skip_from(later[1:])
         backend.close(); shutil.rmtree(tmp, ignore_errors=True)
         return finish()
-
     try:
-        try:
-            res = backend.run_ps(_WHOAMI, timeout_s=max(c.command_timeout_s, 30))
-        except RemoteTimeout as e:
-            stages.append(_stage("PowerShell remoto", FAIL, f"No respondió en {e.timeout_s:.0f} s: BOSGAME está lento "
-                                 "u ocupado. Sube 'Espera de comandos'."))
-            skip_from(later[3:])
+        if not _stage_powershell(backend, cfg, stages, skip_from, later[3:]):
             return finish()
-        except RemoteError as e:
-            stages.append(_stage("PowerShell remoto", FAIL, str(e)))
-            skip_from(later[3:])
-            return finish()
-        if not res.ok:
-            stages.append(_stage("PowerShell remoto", FAIL, f"PowerShell falló: {res.error}"))
-            skip_from(later[3:])
-            return finish()
-        d = res.data or {}
-        name = str(d.get("equipo", ""))
-        expected = c.host_name.strip().upper()
-        if expected and name.upper() != expected:
-            stages.append(_stage("PowerShell remoto", WARN,
-                                 f"Responde como '{name}' y se esperaba '{c.host_name}'. Verifica el destino.",
-                                 res.duration_s * 1000))
-        elif not d.get("admin"):
-            stages.append(_stage("PowerShell remoto", WARN, f"{name} (PowerShell {d.get('ps')}) sin privilegios de "
-                                 "administrador: las acciones 14 y 15 fallarán.", res.duration_s * 1000))
-        else:
-            stages.append(_stage("PowerShell remoto", OK, f"{name} · {d.get('usuario')} (administrador) · PowerShell "
-                                 f"{d.get('ps')} · {d.get('so')}", res.duration_s * 1000))
-        base = cfg.lab.base_path
-        res = backend.run_ps(f"Test-Path -LiteralPath {ps_str(base)} -PathType Container", timeout_s=max(c.command_timeout_s, 30))
-        if res.ok and res.data:
-            stages.append(_stage("Carpeta base", OK, f"{base} existe.", res.duration_s * 1000))
-        elif res.ok:
-            stages.append(_stage("Carpeta base", WARN, f"{base} no existe todavía; 'Preparar carpeta personal' la crea.",
-                                 res.duration_s * 1000))
-        else:
-            stages.append(_stage("Carpeta base", WARN, f"No se pudo comprobar {base}: {res.error}"))
+        _stage_base(backend, cfg, stages)
     finally:
         backend.close()
         shutil.rmtree(tmp, ignore_errors=True)
+    return finish()
+
+
+def _stage_powershell(backend: RemoteBackend, cfg: AppConfig, stages: list, skip_from, rest: list[str]) -> bool:
+    c = cfg.connection
+    try:
+        res = backend.run_ps(_WHOAMI, timeout_s=max(c.command_timeout_s, 30))
+    except RemoteTimeout as e:
+        stages.append(_stage("PowerShell remoto", FAIL, f"No respondió en {e.timeout_s:.0f} s: BOSGAME está lento "
+                             "u ocupado. Sube 'Espera de comandos'."))
+        skip_from(rest)
+        return False
+    except RemoteError as e:
+        stages.append(_stage("PowerShell remoto", FAIL, str(e)))
+        skip_from(rest)
+        return False
+    if not res.ok:
+        stages.append(_stage("PowerShell remoto", FAIL, f"PowerShell falló: {res.error}"))
+        skip_from(rest)
+        return False
+    d = res.data or {}
+    name = str(d.get("equipo", ""))
+    expected = c.host_name.strip().upper()
+    who = f"{name} · {d.get('usuario')} ({'administrador' if d.get('admin') else 'cuenta estándar'}) · " \
+          f"PowerShell {d.get('ps')} · {d.get('so')}"
+    if expected and name.upper() != expected:
+        stages.append(_stage("PowerShell remoto", WARN,
+                             f"Responde como '{name}' y se esperaba '{c.host_name}'. Verifica el destino.",
+                             res.duration_s * 1000))
+    else:
+        stages.append(_stage("PowerShell remoto", OK, who, res.duration_s * 1000))
+    return True
+
+
+def _stage_base(backend: RemoteBackend, cfg: AppConfig, stages: list) -> None:
+    base = cfg.lab.base_path
+    res = backend.run_ps(f"Test-Path -LiteralPath {ps_str(base)} -PathType Container",
+                         timeout_s=max(cfg.connection.command_timeout_s, 30))
+    if res.ok and res.data:
+        stages.append(_stage("Carpeta base", OK, f"{base} existe.", res.duration_s * 1000))
+    elif res.ok:
+        stages.append(_stage("Carpeta base", WARN, f"{base} no existe todavía; 'Preparar carpeta personal' la crea.",
+                             res.duration_s * 1000))
+    else:
+        stages.append(_stage("Carpeta base", WARN, f"No se pudo comprobar {base}: {res.error}"))
+
+
+def _test_psrp(cfg: AppConfig, password: str, stages: list, finish, skip_from, later: list[str],
+               backend_factory=None) -> OpResult:
+    """Etapas PSRP + SMB: autenticación WinRM, PowerShell remoto, recurso SMB y carpeta base."""
+    from remote.psrp_backend import PSRPBackend
+    c = cfg.connection
+    backend = (backend_factory or (lambda _p: PSRPBackend()))(None)
+    try:
+        t1 = time.perf_counter()
+        try:
+            backend.connect(connect_params(cfg, password), with_smb=False)  # type: ignore[call-arg]
+        except RemoteError as e:
+            stages.append(_stage("Autenticación PSRP", FAIL, str(e) + (f" {e.hint}" if e.hint else "")))
+            skip_from(later[1:])
+            return finish()
+        stages.append(_stage("Autenticación PSRP", OK, f"{c.username} aceptado por WinRM (NTLM/Negotiate, mensajes "
+                             "cifrados).", (time.perf_counter() - t1) * 1000))
+        if not _stage_powershell(backend, cfg, stages, skip_from, later[2:]):
+            return finish()
+        t2 = time.perf_counter()
+        try:
+            unc = backend.check_smb()  # type: ignore[attr-defined]
+            stages.append(_stage("Recurso SMB", OK, f"{unc} accesible con la misma cuenta (puerto 445).",
+                                 (time.perf_counter() - t2) * 1000))
+        except RemoteError as e:
+            stages.append(_stage("Recurso SMB", FAIL, str(e) + (f" {e.hint}" if e.hint else "")))
+        _stage_base(backend, cfg, stages)
+    finally:
+        backend.close()
     return finish()
 
 

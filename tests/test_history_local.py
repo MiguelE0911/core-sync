@@ -114,17 +114,17 @@ def test_report_local_remote_and_escaped(s):
     assert remote.parent.name == "Informes" and sha256_file(local) == sha256_file(remote)
     html = local.read_text(encoding="utf-8")
     assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html
-    assert "Ana Martínez" in html and "Matriz de las 25 acciones" in html
-    assert html.count("<tr><td class='num'>") == 25
+    assert "Ana Martínez" in html and "Matriz de las 24 acciones" in html
+    assert html.count("<tr><td class='num'>") == 24
     assert not s.log.pending_ids()                         # el informe y la sincronización quedaron subidos
 
 
 def test_action_matrix_states():
     rows = [{"accion": "4", "resultado": "verificado", "inicio": "2026-01-01T10:00:00", "evidencia": ""},
             {"accion": "9", "resultado": "error", "inicio": "2026-01-01T10:01:00", "evidencia": ""},
-            {"accion": "15", "resultado": "ejecutado", "inicio": "2026-01-01T10:02:00", "evidencia": "C:\\e.txt"}]
+            {"accion": "14", "resultado": "ejecutado", "inicio": "2026-01-01T10:02:00", "evidencia": "C:\\e.txt"}]
     m = {x["accion"]: x for x in action_matrix(rows)}
-    assert len(m) == 25
+    assert len(m) == 24 and 15 not in m      # la acción 15 se eliminó del semestral (numeración original)
     assert m[4]["estado"] == "Demostrada" and m[9]["estado"] == "Solo errores"
-    assert m[15]["estado"] == "Sin verificar" and m[15]["evidencia"] == "C:\\e.txt"
+    assert m[14]["estado"] == "Sin verificar" and m[14]["evidencia"] == "C:\\e.txt"
     assert m[1]["estado"] == "Sin registros"

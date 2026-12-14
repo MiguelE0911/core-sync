@@ -22,11 +22,15 @@ class ConnectParams:
     username: str
     password: str
     timeout_s: float = 8.0
+    # Solo PSRP + SMB: recurso compartido que corresponde a la carpeta base del servidor.
+    smb_share: str = ""
+    base_path: str = ""
+    smb_port: int = 445
 
 
 @dataclass
 class Entry:
-    """Elemento de una carpeta remota leído por SFTP (sin arrancar PowerShell)."""
+    """Elemento de una carpeta remota leído por SFTP o SMB (sin arrancar PowerShell)."""
     name: str
     path: str          # ruta Windows completa
     is_dir: bool

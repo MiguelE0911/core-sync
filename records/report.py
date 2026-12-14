@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from html import escape
 
-from core.actions import ACTIONS
+from core.actions import ACTIONS, TOTAL
 
 
 @dataclass
@@ -66,7 +66,7 @@ def _when(iso: str) -> str:
 
 
 def action_matrix(rows: list[dict]) -> list[dict]:
-    """Una fila por acción 1-25: registros, verificadas, errores y último resultado."""
+    """Una fila por acción obligatoria (numeración original, sin la 15): registros, verificadas, errores y último resultado."""
     by_action: dict[int, list[dict]] = defaultdict(list)
     for r in rows:
         try:
@@ -112,7 +112,7 @@ def build_html(ctx: ReportContext, rows: list[dict], pending: set[str]) -> str:
     a("<section><h2>Resumen</h2><div class='kpis'>")
     for label, value, cls in [("Operaciones", total, ""), ("Verificadas", verified, "ok"),
                               ("Ejecutadas sin verificar", executed, "warn"), ("Con error", len(errors), "err"),
-                              ("Acciones demostradas", f"{demonstrated}/25", "ok"),
+                              ("Acciones demostradas", f"{demonstrated}/{TOTAL}", "ok"),
                               ("Evidencias", len(evidences), ""), ("Pendientes de sincronizar", pend, "warn" if pend else "ok")]:
         a(f"<div class='kpi'><span class='muted'>{_e(label)}</span><b class='{cls}'>{_e(value)}</b></div>")
     a("</div>")
@@ -121,7 +121,7 @@ def build_html(ctx: ReportContext, rows: list[dict], pending: set[str]) -> str:
     a("<p class='muted'>«Verificada» significa que, además de ejecutarse, se comprobó el estado real posterior en "
       "BOSGAME. «Ejecutada» indica que la instrucción se realizó pero la comprobación no fue concluyente.</p></section>")
 
-    a("<section><h2>Matriz de las 25 acciones</h2><table><tr><th>N.º</th><th>Acción</th><th>Grupo</th>"
+    a(f"<section><h2>Matriz de las {TOTAL} acciones</h2><table><tr><th>N.º</th><th>Acción</th><th>Grupo</th>"
       "<th>Registros</th><th>Verificadas</th><th>Errores</th><th>Estado</th><th>Último resultado</th>"
       "<th>Evidencia</th></tr>")
     for m in matrix:

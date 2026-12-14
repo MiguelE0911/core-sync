@@ -16,7 +16,7 @@ from core.result import OpResult
 from remote.backend import RemoteError
 from remote.ps import as_list, ps_str
 from ops.common import run_body, run_sftp
-from ops.files import Progress, download_to
+from ops.files import Progress, download_to, smb_direct
 
 RECOVERED = "Recuperados"
 _BAD = set('<>"|?*')
@@ -87,7 +87,7 @@ def list_revealed(session: Session, path: str) -> OpResult:
     if len(p) == 2 and p[1] == ":":
         p += "\\"
     op.source = p
-    if p.startswith("\\\\"):
+    if p.startswith("\\\\") and not smb_direct(session, p):
         _list_with_powershell(session, op, p)
     else:
         def read():
@@ -161,6 +161,16 @@ def download_revealed(session: Session, file_path: str, progress: Progress | Non
 
 
 def _original_state(session: Session, p: str) -> dict | str:
+    if smb_direct(session, p):   # UNC con PSRP + SMB: estado y SHA-256 leídos por SMB desde el cliente
+        try:
+            e = session.backend.stat(p)
+            if e is None:
+                return f"La ruta no existe en BOSGAME: '{p}'."
+            if e.is_dir:
+                return f"'{p}' es una carpeta; selecciona un archivo."
+            return {"hash": session.backend.sha256(p).upper(), "bytes": e.bytes, "modificado": e.modified}  # type: ignore[attr-defined]
+        except RemoteError as err:
+            return str(err)
     try:
         res = session.run_ps(_ACCESS + PS_SHA256_FN + f"""
 $i = Get-Revealed {ps_str(p)}

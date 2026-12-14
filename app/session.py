@@ -16,6 +16,14 @@ from remote.ssh_backend import SSHBackend
 from app.config import AppConfig, app_data_dir
 
 
+def make_backend(mechanism: str) -> RemoteBackend:
+    """PSRP (WinRM) + SMB por defecto; SSH + SFTP como alternativa."""
+    if mechanism == "ssh":
+        return SSHBackend(app_data_dir() / "known_hosts")
+    from remote.psrp_backend import PSRPBackend
+    return PSRPBackend()
+
+
 def new_session_id() -> str:
     return f"{datetime.now():%Y%m%d-%H%M%S}-{uuid.uuid4().hex[:6]}"
 
@@ -41,7 +49,7 @@ class Session(QObject):
         super().__init__()
         self.config = config
         self.session_id = new_session_id()
-        self.backend: RemoteBackend = SSHBackend(app_data_dir() / "known_hosts")
+        self.backend: RemoteBackend = make_backend(config.connection.mechanism)
         self.remote = RemoteIdentity()
         self.log = ActivityLog(config.local_path("Historial"))
         self.timeout_scale = 1.0          # >1 solo durante un reintento tras un timeout
@@ -93,7 +101,10 @@ class Session(QObject):
         return personal_root(self.config.lab.base_path, s.student_id)
 
     def set_config(self, config: AppConfig) -> None:
+        mechanism_changed = config.connection.mechanism != self.config.connection.mechanism
         self.config = config
+        if mechanism_changed and not self.connected:
+            self.backend = make_backend(config.connection.mechanism)
         self.log = ActivityLog(config.local_path("Historial"))
         self.config_changed.emit()
 
