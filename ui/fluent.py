@@ -131,6 +131,16 @@ def button(text: str, icon_name: str | None = None, kind: str | None = None) -> 
     return style_button(QPushButton(text), icon_name, kind)
 
 
+def scrolled(w: QWidget) -> QWidget:
+    """Envuelve una sección en un área desplazable: nada se recorta en ventanas pequeñas."""
+    from PySide6.QtWidgets import QScrollArea
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setWidget(w)
+    return area
+
+
 # -- tarjetas y textos ---------------------------------------------------------------------------
 def label(text: str = "", role: str | None = None, wrap: bool = False) -> QLabel:
     l = QLabel(text)

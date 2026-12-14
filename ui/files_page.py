@@ -16,8 +16,7 @@ from core import transfer as tr
 from core.result import OpResult
 from core.units import size_text
 from ops import backup, cleanup, files, revealed
-from ui.network_page import console
-from ui import dialogs
+from ui import fluent, dialogs
 from ui.theme import PALETTE, StatusBadge
 from ui.workers import run_async
 from ui.widgets import ConnectedSection, NumItem, bind_selection, make_table, selection_label
@@ -44,7 +43,7 @@ class TransferPanel(QGroupBox):
         super().__init__("Transferencia")
         self.bar = QProgressBar(); self.bar.setRange(0, 1000); self.bar.setFormat("—")
         self.state = StatusBadge(); self.state.set_status("no ejecutado", "Sin transferencias")
-        self.btn_cancel = QPushButton("Cancelar transferencia"); self.btn_cancel.setEnabled(False)
+        self.btn_cancel = fluent.button("Cancelar transferencia", "cancel"); self.btn_cancel.setEnabled(False)
         self.btn_cancel.clicked.connect(self._cancel)
         self.values = {k: QLabel("—") for k, _ in self.FIELDS}
         grid = QGridLayout()
@@ -106,13 +105,13 @@ class ExplorerTab(ConnectedSection):
         super().__init__(session)
         self.rel = ""
         self.where = QLabel(); self.where.setWordWrap(True)
-        self.btn_refresh = QPushButton("Actualizar")
-        self.btn_up = QPushButton("Subir un nivel")
-        self.btn_mkdir = QPushButton("Nueva subcarpeta")
-        self.btn_upload = QPushButton("Enviar archivo…")
-        self.btn_download = QPushButton("Descargar")
-        self.btn_copy = QPushButton("Copiar en BOSGAME…")
-        btn_local = QPushButton("Abrir Descargas locales"); btn_local.setProperty("flat", True)
+        self.btn_refresh = fluent.button("Actualizar", "refresh")
+        self.btn_up = fluent.button("Subir un nivel", "up")
+        self.btn_mkdir = fluent.button("Nueva subcarpeta", "new_folder")
+        self.btn_upload = fluent.button("Enviar archivo…", "upload", "accent")
+        self.btn_download = fluent.button("Descargar", "download")
+        self.btn_copy = fluent.button("Copiar en BOSGAME…", "copy")
+        btn_local = fluent.button("Abrir Descargas locales", "open"); btn_local.setProperty("flat", True)
         btn_local.clicked.connect(lambda: open_local(session.config.local_path(files.DOWNLOADS)))
         self.btn_refresh.clicked.connect(self.refresh)
         self.btn_up.clicked.connect(self.go_up)
@@ -122,7 +121,7 @@ class ExplorerTab(ConnectedSection):
         self.btn_copy.clicked.connect(lambda: self.copy())
         self.remote_buttons += [self.btn_refresh, self.btn_up, self.btn_mkdir, self.btn_upload, self.btn_download,
                                 self.btn_copy]
-        self.table = make_table(self.HEAD)
+        self.table = make_table(self.HEAD, "Carpeta vacía o sin listar. Pulsa «Actualizar».", "folder_open")
         self.table.setSortingEnabled(True)
         self.table.cellDoubleClicked.connect(self._open_row)
         self.selected = selection_label()
@@ -130,7 +129,8 @@ class ExplorerTab(ConnectedSection):
             lambda: (self._selected() or {}).get("tipo") == "Archivo"
         bind_selection(self.table, self.selected, self._describe_row, self._on_connection)
         self.transfer = TransferPanel()
-        self.log = console(); self.log.setMaximumHeight(110)
+        self.log = fluent.ActivityFeed("Las operaciones del explorador aparecerán aquí.")
+        self.log.setMinimumHeight(90); self.log.setMaximumHeight(150)
         bar = QHBoxLayout()
         for b in (self.btn_refresh, self.btn_up, self.btn_mkdir, self.btn_upload, self.btn_download, self.btn_copy):
             bar.addWidget(b)
@@ -280,8 +280,7 @@ class ExplorerTab(ConnectedSection):
         self.refresh()
 
     def _log(self, op: OpResult) -> None:
-        self.log.appendPlainText(f"[{op.started_at:%H:%M:%S}] Acción {op.action} · {op.action_name} → "
-                                 f"{op.status.upper()} · {op.error or op.message}")
+        self.log.add_op(op)
 
 
 # -- Acciones 21 y 22 -------------------------------------------------------------
@@ -290,12 +289,12 @@ class BackupTab(ConnectedSection):
         super().__init__(session)
         self.folder = QComboBox(); self.folder.setEditable(True)
         self._fill_folders(["Archivos", "Evidencias", "Informes", "Temporales"])
-        self.btn_preview = QPushButton("Vista previa")
-        self.btn_backup = QPushButton("Crear respaldo")
-        self.btn_list = QPushButton("Actualizar lista")
-        self.btn_contents = QPushButton("Ver contenido")
-        self.btn_restore = QPushButton("Restaurar seleccionado en Restaurados")
-        self.btn_return = QPushButton("Devolver al origen")
+        self.btn_preview = fluent.button("Vista previa", "eye")
+        self.btn_backup = fluent.button("Crear respaldo", "package", "accent")
+        self.btn_list = fluent.button("Actualizar lista", "refresh")
+        self.btn_contents = fluent.button("Ver contenido", "list")
+        self.btn_restore = fluent.button("Restaurar seleccionado en Restaurados", "restore")
+        self.btn_return = fluent.button("Devolver al origen", "undo")
         self.btn_return.setToolTip("Copia los archivos de la última restauración verificada a su carpeta original "
                                    "(solo los que faltan; no borra nada).")
         self._restored: dict | None = None
@@ -307,7 +306,7 @@ class BackupTab(ConnectedSection):
         self.btn_return.clicked.connect(lambda: self.return_to_origin())
         self.remote_buttons += [self.btn_preview, self.btn_backup, self.btn_list, self.btn_contents, self.btn_restore,
                                 self.btn_return]
-        self.backups = make_table(["Respaldo", "Creado", "Archivos", "Tamaño zip", "Origen", "Manifiesto"])
+        self.backups = make_table(["Respaldo", "Creado", "Archivos", "Tamaño zip", "Origen", "Manifiesto"], "Sin respaldos todavía. Elige una carpeta y pulsa «Crear respaldo».", "package")
         self.result = QLabel(); self.result.setWordWrap(True)
         self.selected = selection_label()
         self.guards[self.btn_restore] = self.guards[self.btn_contents] = \
@@ -317,7 +316,7 @@ class BackupTab(ConnectedSection):
                        lambda r: self.backups.item(r, 0).text() if self.backups.item(r, 0) else None,
                        self._on_connection)
         self.files_title = QLabel("Detalle"); self.files_title.setObjectName("muted")
-        self.files = make_table(["Archivo", "Estado", "SHA-256 manifiesto", "SHA-256 restaurado", "Bytes"])
+        self.files = make_table(["Archivo", "Estado", "SHA-256 manifiesto", "SHA-256 restaurado", "Bytes"], "Usa «Vista previa», «Ver contenido» o restaura un respaldo para ver sus archivos.", "list")
         note = QLabel("El respaldo va a Respaldos\\<id>.zip con su manifiesto (fecha, origen, SHA-256 por archivo). "
                       "Respaldos y Restaurados se excluyen siempre. Usa «Vista previa» para ver qué entrará y "
                       "«Ver contenido» para ver qué tiene un respaldo ya creado. Restaurar crea una copia de verificación en "
@@ -525,17 +524,17 @@ class BackupTab(ConnectedSection):
 class CleanupTab(ConnectedSection):
     def __init__(self, session: Session):
         super().__init__(session)
-        self.btn_scan = QPushButton("Analizar Temporales")
-        self.btn_delete = QPushButton("Borrar seleccionados…")
+        self.btn_scan = fluent.button("Analizar Temporales", "search", "accent")
+        self.btn_delete = fluent.button("Borrar seleccionados…", "delete")
         self.btn_scan.clicked.connect(self.scan)
         self.btn_delete.clicked.connect(self.delete)
         self.remote_buttons += [self.btn_scan, self.btn_delete]
         self.all = QCheckBox("Seleccionar todo"); self.all.toggled.connect(self._select_all)
         self.selection = QLabel("—"); self.selection.setObjectName("muted")
-        self.table = make_table(["Archivo", "Tamaño", "Modificado", "Solo lectura"])
+        self.table = make_table(["Archivo", "Tamaño", "Modificado", "Solo lectura"], "Pulsa «Analizar Temporales» para ver los candidatos.", "broom")
         self.table.itemChanged.connect(lambda *_: self._update_selection())
         self.result = QLabel(); self.result.setWordWrap(True)
-        self.results = make_table(["Archivo", "Bytes", "Resultado", "Error"])
+        self.results = make_table(["Archivo", "Bytes", "Resultado", "Error"], "Aquí aparecerá el resultado de cada borrado.", "delete")
         note = QLabel("Solo se examina la carpeta Temporales del estudiante. Nada se borra sin selección y "
                       "confirmación; el espacio liberado se mide en BOSGAME (antes y después).")
         note.setObjectName("muted"); note.setWordWrap(True)
@@ -624,10 +623,10 @@ class RevealedTab(ConnectedSection):
     def __init__(self, session: Session):
         super().__init__(session)
         self.path = QLineEdit(); self.path.setPlaceholderText("Ruta entregada por el docente, p. ej. C:\\Datos del curso\\Entrega")
-        self.btn_list = QPushButton("Listar")
-        self.btn_up = QPushButton("Subir un nivel")
-        self.btn_get = QPushButton("Recuperar seleccionado")
-        btn_local = QPushButton("Abrir Recuperados locales"); btn_local.setProperty("flat", True)
+        self.btn_list = fluent.button("Listar", "search", "accent")
+        self.btn_up = fluent.button("Subir un nivel", "up")
+        self.btn_get = fluent.button("Recuperar seleccionado", "download")
+        btn_local = fluent.button("Abrir Recuperados locales", "open"); btn_local.setProperty("flat", True)
         btn_local.clicked.connect(lambda: open_local(session.config.local_path(revealed.RECOVERED)))
         # Lambdas sin argumentos: 'clicked' entrega checked=False, que un slot con parámetro opcional tomaría como ruta.
         self.btn_list.clicked.connect(lambda: self.list_path())
@@ -635,7 +634,7 @@ class RevealedTab(ConnectedSection):
         self.btn_up.clicked.connect(lambda: self.go_up())
         self.btn_get.clicked.connect(lambda: self.get())
         self.remote_buttons += [self.btn_list, self.btn_up, self.btn_get]
-        self.table = make_table(["Nombre", "Tipo", "Tamaño", "Modificado", "Solo lectura"])
+        self.table = make_table(["Nombre", "Tipo", "Tamaño", "Modificado", "Solo lectura"], "Escribe la ruta que entregó el docente y pulsa «Listar».", "folder")
         self.table.cellDoubleClicked.connect(self._open_row)
         self.info = QLabel(); self.info.setWordWrap(True)
         self.selected = selection_label()
@@ -724,8 +723,8 @@ class FilesPage(QWidget):
     def __init__(self, session: Session):
         super().__init__()
         tabs = QTabWidget()
-        tabs.addTab(ExplorerTab(session), "Explorador")
-        tabs.addTab(BackupTab(session), "Respaldos")
-        tabs.addTab(CleanupTab(session), "Temporales")
-        tabs.addTab(RevealedTab(session), "Ruta revelada")
+        tabs.addTab(fluent.scrolled(ExplorerTab(session)), "Explorador")
+        tabs.addTab(fluent.scrolled(BackupTab(session)), "Respaldos")
+        tabs.addTab(fluent.scrolled(CleanupTab(session)), "Temporales")
+        tabs.addTab(fluent.scrolled(RevealedTab(session)), "Ruta revelada")
         QVBoxLayout(self).addWidget(tabs)

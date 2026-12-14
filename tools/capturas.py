@@ -107,7 +107,9 @@ def main() -> None:
         if tab is not None:
             w.findChild(page_type).findChild(QTabWidget).setCurrentIndex(tab)
         toast.clear_all()  # las capturas de documentación, sin avisos flotantes
-        app.processEvents()
+        t_end = time.monotonic() + 0.35  # deja terminar el fundido entre secciones
+        while time.monotonic() < t_end:
+            app.processEvents()
         w.grab().save(str(OUT / f"{name}.png"))
         print("captura", name)
 

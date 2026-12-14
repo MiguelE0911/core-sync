@@ -17,7 +17,7 @@ from core.paths import PathValidationError, personal_root
 from core.result import OpResult
 from ops import workspace
 from remote.backend import UnknownHostKey
-from ui import dialogs
+from ui import dialogs, fluent, toast
 from ui.theme import PALETTE
 from ui.widgets import make_table
 from ui.workers import run_async
@@ -34,38 +34,61 @@ def format_op(op: OpResult) -> str:
     return "\n".join(lines) + "\n"
 
 
+class Collapsible(QWidget):
+    """Encabezado que pliega o despliega su contenido (secciones Laboratorio y Avanzado)."""
+
+    def __init__(self, title: str, subtitle: str, icon_name: str, body: QWidget, open_: bool = False):
+        super().__init__()
+        self.body = body
+        self.btn = QPushButton(); self.btn.setProperty("kind", "subtle"); self.btn.setCheckable(True)
+        self.btn.setChecked(open_)
+        self.btn.setStyleSheet("text-align: left; padding: 10px 12px;")
+        self.btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.title, self.subtitle, self.icon_name = title, subtitle, icon_name
+        self.btn.toggled.connect(self._toggle)
+        lay = QVBoxLayout(self); lay.setContentsMargins(0, 0, 0, 0); lay.setSpacing(4)
+        lay.addWidget(self.btn); lay.addWidget(body)
+        fluent.theme_changed.connect(lambda: self._toggle(self.btn.isChecked()))
+        self._toggle(open_)
+
+    def _toggle(self, on: bool) -> None:
+        self.body.setVisible(on)
+        self.btn.setText(f"{self.title}   ·   {self.subtitle}")
+        fluent.set_icon(self.btn, "chevron_down" if on else "chevron_right", None, 14)
+
+
+def _row(form: QFormLayout, label: str, w: QWidget, help_label: QLabel | None = None) -> None:
+    if help_label is None:
+        form.addRow(label, w)
+        return
+    box = QVBoxLayout(); box.setSpacing(2); box.setContentsMargins(0, 0, 0, 0)
+    box.addWidget(w); box.addWidget(help_label)
+    form.addRow(label, box)
+
+
 class ConnectionPage(QWidget):
     def __init__(self, session: Session):
         super().__init__()
         self.session = session
         self._busy = False
+        self._form_errors: dict[str, str] = {}
 
-        # -- Equipo remoto (acción 1) --
+        # -- campos (mismos nombres de siempre) --
         self.host_name = QLineEdit()
-        self.address = QLineEdit()
-        self.address.setPlaceholderText("p. ej. 192.168.1.50")
+        self.address = QLineEdit(); self.address.setPlaceholderText("p. ej. 192.168.1.50")
         self.port = QSpinBox(); self.port.setRange(1, 65535)
         self.username = QLineEdit()
         self.password = QLineEdit(); self.password.setEchoMode(QLineEdit.EchoMode.Password)
         self.password.setPlaceholderText("Se toma del Administrador de credenciales si está guardada")
+        self._eye = self.password.addAction(fluent.icon("eye"), QLineEdit.ActionPosition.TrailingPosition)
+        self._eye.setToolTip("Mostrar u ocultar la contraseña")
+        self._eye.triggered.connect(lambda: self._toggle_password())
         self.remember = QCheckBox("Guardar contraseña en el Administrador de credenciales de Windows")
         self.timeout = QDoubleSpinBox(); self.timeout.setRange(1, 120); self.timeout.setSuffix(" s")
         self.cmd_timeout = QDoubleSpinBox(); self.cmd_timeout.setRange(10, 600); self.cmd_timeout.setSingleStep(10)
         self.cmd_timeout.setSuffix(" s")
         self.cmd_timeout.setToolTip("Tiempo mínimo que se espera la respuesta de cada comando en BOSGAME. "
                                     "Súbelo si el equipo es lento; al agotarse se ofrece reintentar con el doble.")
-        g1 = QGroupBox("Equipo remoto (BOSGAME)")
-        f1 = QFormLayout(g1)
-        f1.addRow("Nombre esperado", self.host_name)
-        f1.addRow("IP o nombre DNS", self.address)
-        f1.addRow("Puerto SSH", self.port)
-        f1.addRow("Usuario", self.username)
-        f1.addRow("Contraseña", self.password)
-        f1.addRow("", self.remember)
-        f1.addRow("Espera de conexión", self.timeout)
-        f1.addRow("Espera de comandos", self.cmd_timeout)
-
-        # -- Parámetros del laboratorio --
         self.base_path = QLineEdit()
         self.range_start = QSpinBox(); self.range_start.setRange(1, 65535)
         self.range_end = QSpinBox(); self.range_end.setRange(1, 65535)
@@ -75,95 +98,179 @@ class ConnectionPage(QWidget):
         self.cpu_interval = QDoubleSpinBox(); self.cpu_interval.setRange(0.2, 10); self.cpu_interval.setSingleStep(0.5); self.cpu_interval.setSuffix(" s")
         self.tcp_timeout = QDoubleSpinBox(); self.tcp_timeout.setRange(0.2, 10); self.tcp_timeout.setSingleStep(0.5); self.tcp_timeout.setSuffix(" s")
         self.ping_count = QSpinBox(); self.ping_count.setRange(1, 20)
-        g2 = QGroupBox("Parámetros del laboratorio (los entrega el docente)")
-        f2 = QFormLayout(g2)
-        f2.addRow("Carpeta base", self.base_path)
-        rng = QHBoxLayout(); rng.addWidget(self.range_start); rng.addWidget(QLabel("  a  ")); rng.addWidget(self.range_end); rng.addStretch()
-        f2.addRow("Rango TCP autorizado", rng)
-        f2.addRow("Servicio de práctica", self.practice_service)
-        f2.addRow("Puerto de práctica", self.practice_port)
-        f2.addRow("Servicios a consultar", self.services)
-        f2.addRow("Intervalo de CPU", self.cpu_interval)
-        f2.addRow("Espera prueba TCP", self.tcp_timeout)
-        f2.addRow("Ecos ICMP", self.ping_count)
-
-        # -- Estudiante (acción 2) --
         self.full_name = QLineEdit()
         self.group = QLineEdit()
         self.student_id = QLineEdit(); self.student_id.setPlaceholderText("p. ej. AMartinez")
-        self.root_preview = QLabel(); self.root_preview.setObjectName("muted")
-        g3 = QGroupBox("Estudiante")
-        f3 = QGridLayout(g3)
-        f3.setHorizontalSpacing(16); f3.setVerticalSpacing(12)
-        for col, (label, w, stretch) in enumerate([("Nombre completo", self.full_name, 3),
-                                                   ("Grupo", self.group, 1),
-                                                   ("Identificador", self.student_id, 2)]):
-            f3.addWidget(QLabel(label), 0, col * 2, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-            f3.addWidget(w, 0, col * 2 + 1)
-            f3.setColumnStretch(col * 2 + 1, stretch)
-        f3.addWidget(QLabel("Carpeta personal"), 1, 0, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        f3.addWidget(self.root_preview, 1, 1, 1, 5)
+        self.root_preview = QLabel(); self.root_preview.setObjectName("caption"); self.root_preview.setWordWrap(True)
+        for spin in (self.port, self.timeout, self.cmd_timeout, self.range_start, self.range_end, self.practice_port,
+                     self.cpu_interval, self.tcp_timeout, self.ping_count):
+            spin.setMinimumWidth(120); spin.setMaximumWidth(160)
+
+        # Ayudas de validación en línea (debajo de cada campo).
+        self.help: dict[str, QLabel] = {}
+        def help_for(key: str) -> QLabel:
+            l = QLabel(); l.setObjectName("caption"); l.setWordWrap(True); l.setVisible(False)
+            self.help[key] = l
+            return l
+
+        def form() -> QFormLayout:
+            f = QFormLayout(); f.setVerticalSpacing(10); f.setHorizontalSpacing(18)
+            f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
+            f.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            return f
+
+        c_remote = fluent.Card("Equipo remoto", "Dirección de BOSGAME y puerto del servidor SSH.", "monitor")
+        f1 = form()
+        _row(f1, "Nombre esperado", self.host_name)
+        _row(f1, "IP o nombre DNS", self.address, help_for("address"))
+        _row(f1, "Puerto SSH", self.port, help_for("port"))
+        c_remote.add(f1)
+
+        c_cred = fluent.Card("Credenciales", "La contraseña nunca se guarda en archivos ni en el historial.", "lock")
+        f2 = form()
+        _row(f2, "Usuario", self.username, help_for("username"))
+        _row(f2, "Contraseña", self.password)
+        f2.addRow("", self.remember)
+        c_cred.add(f2)
+
+        c_student = fluent.Card("Estudiante", "Identifica cada operación y define tu carpeta personal en BOSGAME.", "person")
+        f3 = form()
+        _row(f3, "Nombre completo", self.full_name, help_for("full_name"))
+        _row(f3, "Grupo", self.group, help_for("group"))
+        _row(f3, "Identificador", self.student_id, help_for("student_id"))
+        _row(f3, "Carpeta personal", self.root_preview)
+        c_student.add(f3)
+
+        lab_body = QWidget(); f4 = form(); lab_body.setLayout(f4)
+        _row(f4, "Carpeta base", self.base_path, help_for("base_path"))
+        rng = QHBoxLayout(); rng.addWidget(self.range_start); rng.addWidget(QLabel("a")); rng.addWidget(self.range_end); rng.addStretch()
+        rng_box = QVBoxLayout(); rng_box.setSpacing(2); rng_box.addLayout(rng); rng_box.addWidget(help_for("lab"))
+        f4.addRow("Rango TCP autorizado", rng_box)
+        _row(f4, "Servicio de práctica", self.practice_service, help_for("practice_service"))
+        _row(f4, "Puerto de práctica", self.practice_port)
+        _row(f4, "Servicios a consultar", self.services, help_for("services_to_query"))
+        c_lab = fluent.Card()
+        c_lab.add(Collapsible("Parámetros del laboratorio", "los entrega el docente", "settings", lab_body, True))
+
+        adv_body = QWidget(); f5 = form(); adv_body.setLayout(f5)
+        _row(f5, "Espera de conexión", self.timeout)
+        _row(f5, "Espera de comandos", self.cmd_timeout)
+        _row(f5, "Intervalo de CPU", self.cpu_interval)
+        _row(f5, "Espera prueba TCP", self.tcp_timeout)
+        _row(f5, "Ecos ICMP", self.ping_count)
+        c_adv = fluent.Card()
+        c_adv.add(Collapsible("Avanzado", "tiempos de espera y mediciones", "clock", adv_body, False))
+
         for w in (self.base_path, self.student_id):
             w.textChanged.connect(self._update_preview)
 
-        # -- Botones --
-        self.btn_save = QPushButton("Guardar configuración")
-        self.btn_connect = QPushButton("Conectar")
-        self.btn_test = QPushButton("Probar conexión")
+        # -- botones (barra de comandos fija abajo) --
+        self.btn_connect = fluent.button("Conectar", "connect", "accent")
+        self.btn_test = fluent.button("Probar conexión", "test")
         self.btn_test.setToolTip("Comprueba red, SSH, credenciales y PowerShell sin abrir ni cambiar la sesión. "
                                  "Usa los datos del formulario aunque no estén guardados.")
-        self.btn_test.clicked.connect(self.on_test)
-        self.btn_prepare = QPushButton("Preparar carpeta personal")
-        self.btn_identify = QPushButton("Registrar identificación")
-        self.btn_save.clicked.connect(self.on_save)
-        self.btn_connect.clicked.connect(self.on_connect_toggle)
-        self.btn_prepare.clicked.connect(self.on_prepare)
-        self.btn_identify.clicked.connect(self.on_identify)
-        buttons = QHBoxLayout()
-        for b in (self.btn_save, self.btn_test, self.btn_connect, self.btn_prepare, self.btn_identify):
-            buttons.addWidget(b)
-        buttons.addStretch()
+        self.btn_save = fluent.button("Guardar configuración", "save")
+        self.btn_prepare = fluent.button("Preparar carpeta personal", "new_folder", "subtle")
+        self.btn_identify = fluent.button("Registrar identificación", "id", "subtle")
+        self.btn_test.clicked.connect(lambda: self.on_test())
+        self.btn_save.clicked.connect(lambda: self.on_save())
+        self.btn_connect.clicked.connect(lambda: self.on_connect_toggle())
+        self.btn_prepare.clicked.connect(lambda: self.on_prepare())
+        self.btn_identify.clicked.connect(lambda: self.on_identify())
+        bar = QWidget(); bar.setObjectName("commandBar")
+        bl = QHBoxLayout(bar); bl.setContentsMargins(0, 10, 0, 0); bl.setSpacing(8)
+        for b in (self.btn_connect, self.btn_test, self.btn_save):
+            bl.addWidget(b)
+        bl.addStretch()
+        bl.addWidget(self.btn_prepare); bl.addWidget(self.btn_identify)
 
-        self.stages = make_table(["Etapa", "Resultado", "ms", "Detalle"])
+        # -- resultados: etapas de «Probar conexión» y registro de actividad --
+        self.stages = make_table(["Etapa", "Resultado", "ms", "Detalle"], "Pulsa «Probar conexión».", "test")
         self.stages.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
-        self.stages.setMaximumHeight(190); self.stages.setVisible(False)
         self.stages.setWordWrap(True)
-        self.console = QPlainTextEdit(); self.console.setObjectName("console"); self.console.setReadOnly(True)
-        self.console.setMinimumHeight(100); self.console.setMaximumHeight(150)
+        self.c_stages = fluent.Card("Prueba de conexión", "Cada etapa indica qué corregir si falla.", "test")
+        self.c_stages.add(self.stages)
+        self.c_stages.setVisible(False)
+        self.feed = fluent.ActivityFeed("Aquí aparecerán las operaciones de conexión, identificación y carpeta.")
+        self.feed.setMinimumHeight(180)
+        c_feed = fluent.Card("Actividad", "Resultado de cada operación; clic en una entrada para ver el detalle.", "list")
+        c_feed.add(self.feed, 1)
 
-        for f in (f1, f2):
-            f.setVerticalSpacing(8)
-            f.setHorizontalSpacing(16)
-            f.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-            f.setLabelAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        self.root_preview.setWordWrap(True)
-        for spin in (self.port, self.timeout, self.cmd_timeout, self.range_start, self.range_end, self.practice_port, self.cpu_interval,
-                     self.tcp_timeout, self.ping_count):
-            spin.setMinimumWidth(110)
-            spin.setMaximumWidth(150)
-
-        form = QWidget()
-        grid = QGridLayout(form)
-        grid.setContentsMargins(0, 0, 6, 0)
-        grid.setHorizontalSpacing(14)
-        grid.setVerticalSpacing(10)
-        grid.addWidget(g1, 0, 0)
-        grid.addWidget(g2, 0, 1)
-        grid.addWidget(g3, 1, 0, 1, 2)
-        scroll = QScrollArea(); scroll.setObjectName("formScroll")
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(form)
-        root = QVBoxLayout(self)
+        left = QVBoxLayout(); left.setSpacing(14)
+        for c in (c_remote, c_cred, c_student):
+            left.addWidget(c)
+        left.addStretch()
+        right = QVBoxLayout(); right.setSpacing(14)
+        for c in (c_lab, c_adv, self.c_stages):
+            right.addWidget(c)
+        right.addWidget(c_feed, 1)
+        body = QWidget()
+        grid = QHBoxLayout(body); grid.setContentsMargins(2, 2, 10, 2); grid.setSpacing(16)
+        grid.addLayout(left, 1); grid.addLayout(right, 1)
+        scroll = QScrollArea(); scroll.setObjectName("formScroll"); scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame); scroll.setWidget(body)
+        root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(scroll, 1)
-        root.addLayout(buttons)
-        root.addWidget(self.stages)
-        root.addWidget(QLabel("Resultado de las operaciones"))
-        root.addWidget(self.console)
+        root.addWidget(bar)
 
         self.load_from(session.config)
+        for w in (self.host_name, self.address, self.username, self.full_name, self.group, self.student_id,
+                  self.base_path, self.practice_service, self.services):
+            w.textChanged.connect(lambda *_: self._validate_live())
+        for w in (self.port, self.range_start, self.range_end, self.practice_port):
+            w.valueChanged.connect(lambda *_: self._validate_live())
         session.connection_changed.connect(self._on_connection_changed)
         session.config_changed.connect(self._refresh_buttons)
         session.config_changed.connect(self._sync_services)
+        self._validate_live()
+        self._refresh_buttons()
+
+    def _toggle_password(self) -> None:
+        hidden = self.password.echoMode() == QLineEdit.EchoMode.Password
+        self.password.setEchoMode(QLineEdit.EchoMode.Normal if hidden else QLineEdit.EchoMode.Password)
+        self._eye.setIcon(fluent.icon("eye_off" if hidden else "eye"))
+
+    # -- validación en línea ---------------------------------------------------------
+    _WIDGET_OF = {"address": "address", "port": "port", "username": "username", "full_name": "full_name",
+                  "group": "group", "student_id": "student_id", "base_path": "base_path",
+                  "practice_service": "practice_service", "services_to_query": "services", "lab": "range_end"}
+
+    def _validate_live(self) -> None:
+        """Marca en rojo los campos inválidos y explica por qué, mientras se escribe.
+        Cada bloque (conexión, laboratorio, estudiante) se valida por separado para mostrar todos los errores."""
+        errors: dict[str, str] = {}
+        checks = (
+            lambda: ConnectionConfig(host_name=self.host_name.text().strip(), address=self.address.text(),
+                                     port=self.port.value(), username=self.username.text(),
+                                     timeout_s=self.timeout.value(), command_timeout_s=self.cmd_timeout.value()),
+            lambda: LabConfig(base_path=self.base_path.text(), tcp_range_start=self.range_start.value(),
+                              tcp_range_end=self.range_end.value(), practice_service=self.practice_service.text(),
+                              practice_port=self.practice_port.value() or None,
+                              services_to_query=self.services.text().split(","), cpu_interval_s=self.cpu_interval.value(),
+                              tcp_timeout_s=self.tcp_timeout.value(), ping_count=self.ping_count.value()),
+            lambda: StudentConfig(full_name=self.full_name.text(), group=self.group.text(),
+                                  student_id=self.student_id.text()),
+        )
+        for i, check in enumerate(checks):
+            try:
+                check()
+            except ValidationError as e:
+                for err in e.errors():
+                    loc = [str(x) for x in err["loc"]]
+                    key = loc[0] if loc and loc[0] in self._WIDGET_OF else ("lab" if i == 1 else None)
+                    if key and key not in errors:
+                        errors[key] = str(err["msg"]).removeprefix("Value error, ")
+        self._form_errors = errors
+        for key, lab in self.help.items():
+            msg = errors.get(key, "")
+            lab.setText(f"✖ {msg}" if msg else ""); lab.setVisible(bool(msg))
+            lab.setStyleSheet(f"color: {PALETTE['error']};" if msg else "")
+        for key, attr in self._WIDGET_OF.items():
+            w = getattr(self, attr)
+            invalid = key in errors
+            if bool(w.property("invalid")) != invalid:
+                w.setProperty("invalid", invalid)
+                w.style().unpolish(w); w.style().polish(w)
         self._refresh_buttons()
 
     # -- formulario <-> configuración ------------------------------------------
@@ -231,7 +338,9 @@ class ConnectionPage(QWidget):
         if self._apply_form():
             op = workspace.record_config_saved(self.session, self.remember.isChecked() and bool(
                 self.password.text() or load_password(self.session.config.connection)))
-            self.log(format_op(op))
+            self.feed.add_op(op)
+            toast.show("ok" if not op.error else "error", "Configuración guardada" if not op.error else op.action_name,
+                       op.error or "Los datos de conexión, laboratorio y estudiante quedaron guardados.")
 
     def on_connect_toggle(self) -> None:
         if self.session.connected:
@@ -258,7 +367,7 @@ class ConnectionPage(QWidget):
 
     # -- probar conexión (acción 3, sin abrir sesión) ---------------------------------
     STAGE_STYLE = {"ok": ("✔ Correcto", "ok"), "aviso": ("▲ Aviso", "warn"),
-                   "error": ("✖ Falla", PALETTE["error"]), "omitido": ("– Omitida", PALETTE["muted"])}
+                   "error": ("✖ Falla", "error"), "omitido": ("– Omitida", "muted")}
 
     def on_test(self) -> None:
         try:
@@ -275,7 +384,7 @@ class ConnectionPage(QWidget):
     def _tested(self, op: OpResult) -> None:
         self._set_busy(False)
         stages = (op.data or {}).get("etapas", []) if isinstance(op.data, dict) else []
-        self.stages.setVisible(bool(stages))
+        self.c_stages.setVisible(bool(stages))
         self.stages.setRowCount(len(stages))
         for r, st in enumerate(stages):
             text, ckey = self.STAGE_STYLE[st["estado"]]
@@ -286,7 +395,11 @@ class ConnectionPage(QWidget):
                 self.stages.setItem(r, c, item)
         self.stages.resizeColumnsToContents()
         self.stages.resizeRowsToContents()
-        self.log(format_op(op))
+        self.stages.setMinimumHeight(min(320, 40 + sum(self.stages.rowHeight(r) for r in range(len(stages)))))
+        self.feed.add_op(op)
+        failed = [st["etapa"] for st in stages if st["estado"] == "error"]
+        toast.show("error" if failed else "ok", "Prueba de conexión",
+                   f"Falla en: {', '.join(failed)}." if failed else "Todas las etapas pasaron.")
 
     def reconnect(self) -> None:
         """Vuelve a abrir la sesión con los datos guardados (contraseña del formulario o de credenciales)."""
@@ -332,16 +445,22 @@ class ConnectionPage(QWidget):
 
     def _done(self, op: OpResult) -> None:
         self._set_busy(False)
-        self.log(format_op(op))
+        self.feed.add_op(op)
         if op.action == 4 and isinstance(op.data, list):
+            lines = []
             for item in op.data:
                 state = "creado" if item["existe"] and not item["existia"] else ("conservado" if item["existe"] else "FALTA")
-                self.log(f"    {item['tipo']:<8} {state:<10} {item['ruta']}\n")
+                lines.append(f"{item['tipo']}: {state} · {item['ruta']}")
+            self.feed.add_entry("ok" if op.verified else "warn", "Estructura de la carpeta personal",
+                                f"{len(lines)} elemento(s) comprobados.", "\n".join(lines))
+        if op.action in (2, 4) or op.error:
+            kind = "error" if op.error else ("ok" if op.verified else "warn")
+            toast.show(kind, op.action_name, (op.error or op.message or "")[:200])
 
     def _show_error(self, e: Exception) -> None:
         self._set_busy(False)
         hint = getattr(e, "hint", "")
-        self.log(f"Error: {e} {hint}\n")
+        self.feed.add_entry("error", "Operación fallida", f"{e} {hint}".strip())
         dialogs.error(self, "Operación fallida", str(e), hint)
 
     def _set_busy(self, busy: bool) -> None:
@@ -355,8 +474,16 @@ class ConnectionPage(QWidget):
         connected = self.session.connected
         ready = connected and self.session.config.student.complete and not self._busy
         self.btn_connect.setText("Desconectar" if connected else ("Conectando…" if self._busy else "Conectar"))
-        self.btn_connect.setEnabled(not self._busy)
-        self.btn_save.setEnabled(not self._busy)
+        fluent.style_button(self.btn_connect, "disconnect" if connected else "connect",
+                            "subtle" if connected else "accent")
+        self.btn_connect.style().unpolish(self.btn_connect); self.btn_connect.style().polish(self.btn_connect)
+        invalid = bool(getattr(self, "_form_errors", None))
+        self.btn_connect.setEnabled(not self._busy and (connected or not invalid))
+        self.btn_save.setEnabled(not self._busy and not invalid)
+        tip_invalid = "Corrige los campos marcados en rojo." if invalid else ""
+        self.btn_save.setToolTip(tip_invalid)
+        if not connected:
+            self.btn_connect.setToolTip(tip_invalid)
         self.btn_test.setEnabled(not self._busy)
         self.btn_prepare.setEnabled(ready)
         self.btn_identify.setEnabled(ready)
@@ -364,4 +491,7 @@ class ConnectionPage(QWidget):
         self.btn_prepare.setToolTip(tip); self.btn_identify.setToolTip(tip)
 
     def log(self, text: str) -> None:
-        self.console.appendPlainText(text.rstrip("\n"))
+        """Mensaje informativo en el registro de actividad (p. ej. «Conectando a …»)."""
+        text = text.strip()
+        if text:
+            self.feed.add_entry("info", text.splitlines()[0], "\n".join(text.splitlines()[1:]))

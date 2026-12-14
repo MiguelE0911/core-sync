@@ -82,8 +82,9 @@ class AboutPage(QWidget):
         g_id = QGroupBox("Identidad visual")
         il = QVBoxLayout(g_id)
         swatches = QGridLayout(); swatches.setHorizontalSpacing(10)
-        names = [("navy", "Azul noche · navegación"), ("teal", "Turquesa · acento"), ("teal_dark", "Turquesa oscuro · acciones"),
-                 ("bg", "Fondo"), ("ok", "Verificado"), ("warn", "Advertencia"), ("error", "Error"), ("info", "En curso")]
+        names = [("accent", "Acento de Windows · acciones"), ("accent_text", "Acento para texto"),
+                 ("bg", "Fondo tipo Mica"), ("card", "Tarjetas"), ("ok", "Verificado"), ("warn", "Advertencia"),
+                 ("error", "Error"), ("text_2", "Texto secundario")]
         for i, (key, desc) in enumerate(names):
             chip = QLabel(); chip.setFixedSize(28, 28)
             chip.setStyleSheet(f"background: {PALETTE[key]}; border: 1px solid {PALETTE['border']}; border-radius: 6px;")
@@ -91,9 +92,11 @@ class AboutPage(QWidget):
             swatches.addWidget(_label(f"{desc}<br><span style='color:{PALETTE['muted']}'>{PALETTE[key]}</span>", rich=True),
                                i // 4, (i % 4) * 2 + 1)
         il.addLayout(swatches)
-        il.addWidget(_label("Tipografía: Segoe UI (sistema) para la interfaz y Cascadia Mono/Consolas para "
-                            "instrucciones y salidas. Iconografía de trazo propio en la navegación. Los estados "
-                            "combinan siempre símbolo, texto y color:", muted=True))
+        il.addWidget(_label("Estilo Fluent de Windows 11: el acento sale de la configuración de Windows (ajustado "
+                            "para un contraste mínimo de 4.5:1) y hay tema claro, oscuro o según Windows. Tipografía "
+                            "Segoe UI Variable para la interfaz y Cascadia Mono/Consolas para instrucciones y salidas; "
+                            "iconos Segoe Fluent Icons. Los estados combinan siempre símbolo, texto y color:",
+                            muted=True))
         legend = QGridLayout(); legend.setHorizontalSpacing(14)
         for i, (key, meaning) in enumerate(STATUS_MEANING.items()):
             sym, ckey, _bg = STATUS[key]

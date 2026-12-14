@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
 
 from ops.services import SERVICE_NAME_RE
 from ui.theme import PALETTE
+from ui import fluent
 from ui.widgets import make_table
 
 
@@ -27,13 +28,13 @@ class ServicePicker(QDialog):
 
         self.search = QLineEdit(); self.search.setPlaceholderText("Buscar por nombre o nombre visible")
         self.search.textChanged.connect(self._fill)
-        self.table = make_table(["Servicio", "Nombre visible", "Estado", "Inicio"])
+        self.table = make_table(["Servicio", "Nombre visible", "Estado", "Inicio"], "No hay servicios que coincidan.", "search")
         self.table.itemChanged.connect(self._on_item)
         self.count = QLabel(); self.count.setObjectName("selection")
         self.manual = QLineEdit(); self.manual.setPlaceholderText("Añadir por nombre (si no aparece en la lista)")
         self.manual.returnPressed.connect(self._add_manual)
-        add = QPushButton("Añadir"); add.clicked.connect(self._add_manual)
-        clear = QPushButton("Quitar todos"); clear.setProperty("flat", True); clear.clicked.connect(self._clear)
+        add = fluent.button("Añadir", "add"); add.clicked.connect(self._add_manual)
+        clear = fluent.button("Quitar todos", "delete"); clear.setProperty("flat", True); clear.clicked.connect(self._clear)
         note = QLabel("Elige qué servicios consultar. Iniciar, detener y reiniciar sigue limitado al servicio de "
                       "práctica autorizado.")
         note.setObjectName("muted"); note.setWordWrap(True)

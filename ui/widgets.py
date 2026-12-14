@@ -139,6 +139,8 @@ class ConnectedSection(QWidget):
     def _notify(self, ops: list[OpResult]) -> None:
         """Aviso flotante para operaciones que cambian algo y para cualquier error (las consultas no avisan)."""
         op = next((o for o in ops if o.error), ops[-1])
+        if isinstance(op.data, dict) and op.data.get("conflicto"):
+            return  # nombre existente: la sección pregunta qué hacer con un diálogo
         if not op.error and (op.action_name.startswith(self._QUIET) or op.action not in self.MUTATING | {19, 25}):
             return
         kind = "error" if op.error else ("ok" if op.verified else "warn")

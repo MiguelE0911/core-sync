@@ -98,13 +98,15 @@ def make_palette(name: str, accent: str | None = None) -> dict[str, str]:
         acc_text = _adjust(base, P["layer"], darker=True)
         acc_hover = _mix(acc, "#FFFFFF", 0.12)
         acc_bg = _mix(acc, "#FFFFFF", 0.86)
+    # Relleno de las barras de progreso con texto encima: tinte intermedio legible con el texto del tema.
+    chunk = _mix(acc, P["bg"], 0.55) if dark else _mix(acc, "#FFFFFF", 0.55)
     P.update({"accent": acc, "accent_hover": acc_hover, "accent_text": acc_text, "on_accent": on_acc,
-              "accent_bg": acc_bg, "info": acc_text, "info_bg": acc_bg})
+              "accent_bg": acc_bg, "info": acc_text, "info_bg": acc_bg, "chunk": chunk})
     # Alias de las claves anteriores (código existente y página «Acerca de»).
     P.update({"teal": acc, "teal_dark": acc_text, "navy": P["text"], "navy_2": P["text_2"], "muted": P["text_2"],
               "border": P["stroke"], "input": P["control"], "highlight": acc_bg, "select": acc_bg,
               "select_text": P["text"], "button": acc, "button_hover": acc_hover, "button_text": on_acc,
-              "chunk": acc, "alt_row": P["card"], "disabled_bg": P["control_disabled"],
+              "alt_row": P["card"], "disabled_bg": P["control_disabled"],
               "disabled_fg": P["text_disabled"], "busy_bg": P["stroke"], "banner_bg": P["warn_bg"],
               "banner_text": P["text"], "side_muted": P["text_3"], "spin_hover": P["subtle_hover"],
               "check_border": P["control_bottom"]})
@@ -238,7 +240,7 @@ QScrollBar::add-page, QScrollBar::sub-page {{ background: none; }}
 
 QProgressBar {{ border: none; border-radius: 4px; background: {P['stroke']}; text-align: center; min-height: 20px;
     color: {P['text']}; }}
-QProgressBar::chunk {{ background: {P['accent']}; border-radius: 4px; }}
+QProgressBar::chunk {{ background: {P['chunk']}; border-radius: 4px; }}
 QProgressBar#busy {{ min-height: 3px; max-height: 3px; border-radius: 1px; background: transparent; }}
 QProgressBar#busy::chunk {{ background: {P['accent']}; border-radius: 1px; }}
 QLabel#bigValue {{ font-family: {FONT_DISPLAY}; font-size: 28pt; font-weight: 600; color: {P['accent_text']}; }}

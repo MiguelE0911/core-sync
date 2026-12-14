@@ -13,7 +13,7 @@ from core import netprobe
 from core.result import OpResult
 from core.units import or_na
 from ops import network, port_lab, services
-from ui import dialogs
+from ui import fluent, dialogs
 from ui.theme import PALETTE
 from ui.service_picker import ServicePicker
 from ui.widgets import ConnectedSection, NumItem, bind_selection, make_table, selection_label
@@ -39,11 +39,11 @@ class NetworkTab(ConnectedSection):
 
     def __init__(self, session: Session):
         super().__init__(session)
-        btn = QPushButton("Consultar red de BOSGAME")
+        btn = fluent.button("Consultar red de BOSGAME", "refresh", "accent")
         btn.clicked.connect(lambda: self.launch(network.network_config, on_done=self.show))
         self.remote_buttons.append(btn)
         self.summary = QLabel(); self.summary.setObjectName("muted"); self.summary.setWordWrap(True)
-        self.table = make_table(self.HEAD)
+        self.table = make_table(self.HEAD, "Pulsa «Consultar red de BOSGAME».", "network")
         note = QLabel(f"Fuente: {network.NETWORK_SOURCE}. Se muestran todas las interfaces, incluidas las "
                       "desconectadas; los campos vacíos aparecen como 'No disponible'.")
         note.setObjectName("muted"); note.setWordWrap(True)
@@ -78,7 +78,7 @@ class ConnectivityTab(ConnectedSection):
 
     def __init__(self, session: Session):
         super().__init__(session)
-        btn = QPushButton("Comprobar conectividad")
+        btn = fluent.button("Comprobar conectividad", "network", "accent")
         btn.clicked.connect(lambda: self.launch(network.connectivity, on_done=self.show,
                                                 busy_text="Enviando ecos y probando el puerto…"))
         self.local_buttons.append(btn)
@@ -91,7 +91,7 @@ class ConnectivityTab(ConnectedSection):
         f.addRow("ICMP (ping)", self.l_icmp)
         f.addRow("TCP al puerto SSH", self.l_tcp)
         f.addRow("Sesión SSH", self.l_ssh)
-        self.table = make_table(["Eco", "Resultado", "Tiempo (ms)", "TTL"])
+        self.table = make_table(["Eco", "Resultado", "Tiempo (ms)", "TTL"], "Pulsa «Comprobar conectividad».", "network")
         note = QLabel("Las pruebas se hacen desde este equipo (cliente) hacia BOSGAME y no requieren sesión SSH. "
                       "Un ping sin respuesta no demuestra que BOSGAME esté apagado: Windows bloquea ICMP por defecto. "
                       "Para permitirlo, en BOSGAME (PowerShell como administrador): New-NetFirewallRule -DisplayName "
@@ -163,12 +163,12 @@ class PortsTab(ConnectedSection):
 
     def __init__(self, session: Session):
         super().__init__(session)
-        btn = QPushButton("Examinar rango autorizado")
+        btn = fluent.button("Examinar rango autorizado", "search", "accent")
         btn.clicked.connect(lambda: self.launch(network.scan_ports, on_done=self.show, busy_text="Examinando…"))
         self.local_buttons.append(btn)
         self.range = QLabel(); self.range.setObjectName("muted")
         self.summary = QLabel(); self.summary.setWordWrap(True)
-        self.table = make_table(self.HEAD)
+        self.table = make_table(self.HEAD, "Pulsa «Examinar rango autorizado».", "port")
         self.table.setSortingEnabled(True)
         note = QLabel("Solo se examina el rango autorizado de la configuración. Aceptado = completó la conexión; "
                       "rechazado = BOSGAME respondió con RST; indeterminado = sin respuesta en el tiempo de espera "
@@ -213,15 +213,15 @@ class ServicesTab(ConnectedSection):
 
     def __init__(self, session: Session):
         super().__init__(session)
-        btn = QPushButton("Consultar servicios")
+        btn = fluent.button("Consultar servicios", "refresh", "accent")
         btn.clicked.connect(self.query)
-        self.btn_pick = QPushButton("Elegir servicios…")
+        self.btn_pick = fluent.button("Elegir servicios…", "filter")
         self.btn_pick.setToolTip("Elige libremente qué servicios consultar entre todos los de BOSGAME.")
         self.btn_pick.clicked.connect(self.pick)
         self.remote_buttons += [btn, self.btn_pick]
         self.summary = QLabel(); self.summary.setObjectName("muted"); self.summary.setWordWrap(True)
         self.chosen = QLabel(); self.chosen.setObjectName("muted"); self.chosen.setWordWrap(True)
-        self.table = make_table(self.HEAD)
+        self.table = make_table(self.HEAD, "Pulsa «Consultar servicios».", "service")
         self.selected = selection_label()
         bind_selection(self.table, self.selected, self._describe_row)
 
@@ -341,12 +341,12 @@ class PortLabTab(ConnectedSection):
         sl = QVBoxLayout(g_steps)
         for k, _ in port_lab.STEPS:
             sl.addWidget(self.step_labels[k])
-        self.btn_initial = QPushButton("1 · Guardar estado inicial")
-        self.btn_explore = QPushButton("2 · Explorar rango")
-        self.btn_verify = QPushButton("Verificar cierre")
-        self.btn_evidence = QPushButton("Guardar evidencia de corrección")
-        self.btn_restore = QPushButton("5 · Restaurar y comprobar")
-        self.btn_reset = QPushButton("Nuevo ciclo"); self.btn_reset.setProperty("flat", True)
+        self.btn_initial = fluent.button("1 · Guardar estado inicial", "save")
+        self.btn_explore = fluent.button("2 · Explorar rango", "search")
+        self.btn_verify = fluent.button("Verificar cierre", "shield")
+        self.btn_evidence = fluent.button("Guardar evidencia de corrección", "evidence")
+        self.btn_restore = fluent.button("5 · Restaurar y comprobar", "restore")
+        self.btn_reset = fluent.button("Nuevo ciclo", "refresh"); self.btn_reset.setProperty("flat", True)
         self.btn_initial.clicked.connect(lambda: self._run(port_lab.initial_step, self.cycle))
         self.btn_explore.clicked.connect(self._explore)
         self.btn_verify.clicked.connect(lambda: self._run(port_lab.check_closure, port_lab.RECHECK_S,
@@ -369,14 +369,14 @@ class PortLabTab(ConnectedSection):
             self.option.addItem(f"{n} · {label}", n)
         self.pid = QSpinBox(); self.pid.setRange(0, 2_147_483_647); self.pid.setSpecialValueText("(sin PID)")
         self.name = QLineEdit(); self.name.setPlaceholderText("Nombre de proceso o servicio (opción 2)")
-        self.btn_detect = QPushButton("Detectar PID")
+        self.btn_detect = fluent.button("Detectar PID", "search")
         self.btn_detect.setToolTip("Busca qué PID escucha ahora en el puerto de práctica (opción 1) y lo escribe en PID.")
         self.btn_detect.clicked.connect(lambda: self._run(port_lab.run_option, 1, None, None, track=True,
                                                           busy="Buscando el PID del puerto de práctica…"))
         self.pid_hint = QLabel(); self.pid_hint.setObjectName("muted"); self.pid_hint.setWordWrap(True)
         self.detected_pid: int | None = None
-        self.btn_preview = QPushButton("Ver instrucción")
-        self.btn_exec = QPushButton("Ejecutar instrucción mostrada")
+        self.btn_preview = fluent.button("Ver instrucción", "eye")
+        self.btn_exec = fluent.button("Ejecutar instrucción mostrada", "play", "accent")
         self.btn_preview.clicked.connect(self._preview)
         self.btn_exec.clicked.connect(self._execute)
         self.remote_buttons += [self.btn_exec, self.btn_detect]
@@ -570,10 +570,10 @@ class NetworkPage(QWidget):
     def __init__(self, session: Session):
         super().__init__()
         tabs = QTabWidget()
-        tabs.addTab(NetworkTab(session), "Red")
-        tabs.addTab(ConnectivityTab(session), "Conectividad")
-        tabs.addTab(PortsTab(session), "Puertos TCP")
-        tabs.addTab(ServicesTab(session), "Servicios")
-        tabs.addTab(PortLabTab(session), "Puerto de práctica")
+        tabs.addTab(fluent.scrolled(NetworkTab(session)), "Red")
+        tabs.addTab(fluent.scrolled(ConnectivityTab(session)), "Conectividad")
+        tabs.addTab(fluent.scrolled(PortsTab(session)), "Puertos TCP")
+        tabs.addTab(fluent.scrolled(ServicesTab(session)), "Servicios")
+        tabs.addTab(fluent.scrolled(PortLabTab(session)), "Puerto de práctica")
         QVBoxLayout(self).addWidget(tabs)
 
