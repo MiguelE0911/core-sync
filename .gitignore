@@ -9,5 +9,5 @@ dist/
 local_data/
 
 # Material del docente con credenciales del laboratorio: no se distribuye ni se sube al repositorio
-docs/Manual_Semestral_Organizacion_Computadoras.md
-docs/Infraestructura LAN del Semestral.png
+docs/indicaciones/Manual_Semestral_Organizacion_Computadoras.md
+docs/indicaciones/Infraestructura LAN del Semestral.png
