@@ -2,3 +2,8 @@ PySide6==6.8.1
 paramiko==3.5.0
 keyring==25.5.0
 pydantic==2.10.3
+pypsrp==0.9.1
+smbprotocol==1.17.0
+pyspnego==0.13.0
+cryptography==50.0.2
+requests==2.34.2

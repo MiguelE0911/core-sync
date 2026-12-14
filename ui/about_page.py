@@ -22,7 +22,7 @@ RESOURCES = Path(__file__).resolve().parent.parent / "resources"
 TESTED_CLIENT = "Windows 11 Home Single Language (compilación 26300), 64 bits"
 
 STATUS_MEANING = {
-    "conectado": "Sesión SSH activa con BOSGAME",
+    "conectado": "Sesión remota activa con BOSGAME (PSRP o SSH)",
     "desconectado": "Sin sesión remota",
     "conectando": "Operación en curso",
     "verificado": "Ejecutada y comprobada en el estado real",
@@ -70,8 +70,10 @@ class AboutPage(QWidget):
                                      "sobre BOSGAME, diferenciando la operación ejecutada de la comprobada y "
                                      "guardando historial, evidencias e informe en el propio equipo."))
         f.addRow("Cliente", _label(f"Windows 10/11 de 64 bits. Probado en {TESTED_CLIENT}."))
-        f.addRow("Equipo remoto", _label("Windows con OpenSSH Server y Windows PowerShell 5.1 (BOSGAME)."))
-        f.addRow("Mecanismo", _label("SSH + PowerShell (-EncodedCommand) para comandos; SFTP para transferencias."))
+        f.addRow("Equipo remoto", _label("Windows con WinRM (PSRP) y SMB, o con OpenSSH Server; Windows PowerShell 5.1. Funciona con una cuenta "
+                                                "estándar (sin administrador)."))
+        f.addRow("Mecanismo", _label("Por defecto PSRP sobre WinRM (TCP 5985, NTLM/Negotiate con mensajes cifrados) para comandos y SMB "
+                                             "(TCP 445) para archivos. Alternativa: SSH + SFTP."))
         f.addRow("Esta ejecución", _label(f"Python {platform.python_version()} · "
                                           f"{'ejecutable empaquetado' if getattr(sys, 'frozen', False) else 'código fuente'}"
                                           f" · {platform.platform()}", muted=True))

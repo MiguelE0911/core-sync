@@ -29,13 +29,53 @@ def app_data_dir() -> Path:
     return p
 
 
+MECHANISMS = {"psrp": "PSRP (WinRM) + SMB", "ssh": "SSH + SFTP"}
+DEFAULT_PORT = {"psrp": 5985, "ssh": 22}
+# Servicios de infraestructura que nunca se administran desde CoreSync (WinRM y SMB sostienen la sesión).
+PROTECTED_SERVICES = {"winrm", "lanmanserver", "lanmanworkstation", "rpcss", "sshd"}
+
+
+def parse_ports(text: str) -> list[int]:
+    """'445, 5985, 18080' o '8000-8010' (o combinaciones) → lista ordenada de puertos únicos."""
+    ports: set[int] = set()
+    for part in re.split(r"[,\s;]+", text.strip()):
+        if not part:
+            continue
+        m = re.fullmatch(r"(\d{1,5})(?:-(\d{1,5}))?", part)
+        if not m:
+            raise ValueError(f"Puerto no válido: {part!r} (usa números separados por coma o rangos 8000-8010).")
+        a, b = int(m.group(1)), int(m.group(2) or m.group(1))
+        if not (1 <= a <= 65535 and 1 <= b <= 65535) or a > b:
+            raise ValueError(f"Puerto o rango no válido: {part!r} (1 a 65535, inicio ≤ final).")
+        ports.update(range(a, b + 1))
+        if len(ports) > 1025:
+            raise ValueError("No se deben examinar más de 1025 puertos.")
+    return sorted(ports)
+
+
 class ConnectionConfig(BaseModel):
-    host_name: str = Field("BOSGAME", description="Nombre esperado del equipo remoto")
+    host_name: str = Field("BOSGAME-SRV", description="Nombre esperado del equipo remoto")
+    mechanism: str = "psrp"           # psrp = PowerShell Remoting (WinRM) + SMB; ssh = SSH + SFTP
     address: str = ""
-    port: int = 22
+    port: int = 5985
     username: str = ""
     timeout_s: float = 8.0
     command_timeout_s: float = 60.0   # espera mínima de cada comando remoto
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate(cls, data):
+        # Configuraciones anteriores (sin mecanismo) usaban SSH en el puerto 22.
+        if isinstance(data, dict) and "mechanism" not in data and data.get("port") == 22:
+            data = {**data, "mechanism": "ssh"}
+        return data
+
+    @field_validator("mechanism")
+    @classmethod
+    def _mech(cls, v: str) -> str:
+        if v not in MECHANISMS:
+            raise ValueError("Mecanismo no válido (psrp o ssh).")
+        return v
 
     @field_validator("address")
     @classmethod
@@ -84,6 +124,8 @@ class ConnectionConfig(BaseModel):
 
 class LabConfig(BaseModel):
     base_path: str = r"C:\Laboratorio"
+    smb_share: str = "Laboratorio"   # recurso SMB que corresponde a base_path (PSRP + SMB)
+    tcp_ports: str = ""              # puertos autorizados: "445, 5985, 18080" o "8000-8010"; vacío = rango
     tcp_range_start: int = 8000
     tcp_range_end: int = 8010
     practice_service: str = ""
@@ -104,7 +146,32 @@ class LabConfig(BaseModel):
         v = v.strip()
         if v and not re.fullmatch(r"[A-Za-z0-9_.\-]{1,80}", v):
             raise ValueError("Nombre de servicio no válido (usa el nombre corto del servicio).")
+        if v.lower() in PROTECTED_SERVICES:
+            raise ValueError(f"{v} es un servicio de infraestructura: no se puede usar como servicio de práctica.")
         return v
+
+    @field_validator("smb_share")
+    @classmethod
+    def _share(cls, v: str) -> str:
+        v = v.strip().strip("\\")
+        if v and not re.fullmatch(r"[A-Za-z0-9_.$\- ]{1,80}", v):
+            raise ValueError("Nombre de recurso compartido no válido (p. ej. Laboratorio).")
+        return v
+
+    @field_validator("tcp_ports")
+    @classmethod
+    def _ports(cls, v: str) -> str:
+        v = v.strip()
+        if v:
+            parse_ports(v)
+        return v
+
+    def authorized_ports(self) -> list[int]:
+        """Puertos TCP que se pueden examinar (acción 12): la lista configurada o, si no hay, el rango."""
+        return parse_ports(self.tcp_ports) if self.tcp_ports else list(range(self.tcp_range_start, self.tcp_range_end + 1))
+
+    def ports_text(self) -> str:
+        return self.tcp_ports or f"{self.tcp_range_start}-{self.tcp_range_end}"
 
     @field_validator("services_to_query")
     @classmethod

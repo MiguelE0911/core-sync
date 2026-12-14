@@ -11,7 +11,7 @@ from datetime import datetime
 from app.session import Session
 from core.result import OpResult
 from core.units import KIB
-from remote.ps import as_list, ps_int
+from remote.ps import PS_NOWMI_FN, as_list, ps_int
 from ops.common import run_body
 
 TEST_MARKER = "CoreSyncCarga"  # se incluye en la línea de comandos del proceso de prueba
@@ -35,27 +35,38 @@ SYSTEM_FIELDS = [  # (clave, etiqueta, fuente)
     ("arranque", "Último arranque", "Win32_OperatingSystem.LastBootUpTime"),
 ]
 
-_SYSTEM = r"""
+_SYSTEM = PS_NOWMI_FN + r"""
 function Get-Safe([scriptblock]$sb) { try { & $sb } catch { $null } }
-$cs  = Get-Safe { Get-CimInstance Win32_ComputerSystem }
-$os  = Get-Safe { Get-CimInstance Win32_OperatingSystem }
-$cpu = Get-Safe { Get-CimInstance Win32_Processor | Select-Object -First 1 }
-$mem = Get-Safe { (Get-CimInstance Win32_PhysicalMemory | Measure-Object -Property Capacity -Sum).Sum }
+$cs  = Get-Safe { Get-CimInstance Win32_ComputerSystem -ErrorAction Stop }
+$os  = Get-Safe { Get-CimInstance Win32_OperatingSystem -ErrorAction Stop }
+$cpu = Get-Safe { Get-CimInstance Win32_Processor -ErrorAction Stop | Select-Object -First 1 }
+$mem = Get-Safe { (Get-CimInstance Win32_PhysicalMemory -ErrorAction Stop | Measure-Object -Property Capacity -Sum).Sum }
+# Alternativa sin WMI (cuenta estándar por PSRP): registro, .NET y API de Windows.
+$reg  = Get-Safe { Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' }
+$bios = Get-Safe { Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\BIOS' }
+$cpur = Get-Safe { Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' }
+$ci   = Get-Safe { Add-Type -AssemblyName Microsoft.VisualBasic; New-Object Microsoft.VisualBasic.Devices.ComputerInfo }
+$nat  = Get-Safe { Use-CsNative; $kb = 0L; if ([CoreSync.Native]::GetPhysicallyInstalledSystemMemory([ref]$kb)) {
+                     [pscustomobject]@{ mem = $kb * 1KB; up = [CoreSync.Native]::GetTickCount64() } } }
+$build = if ($reg) { [int]$reg.CurrentBuildNumber } else { 0 }
+$name = if ($reg) { [string]$reg.ProductName } else { $null }
+if ($name -and $build -ge 22000) { $name = $name -replace 'Windows 10', 'Windows 11' }   # el registro no lo actualiza
 [pscustomobject]@{
     equipo            = $env:COMPUTERNAME
-    fabricante        = $cs.Manufacturer
-    modelo            = $cs.Model
-    so                = $os.Caption
-    version           = $os.Version
-    compilacion       = $os.BuildNumber
-    arquitectura      = $os.OSArchitecture
-    procesador        = if ($cpu) { $cpu.Name.Trim() } else { $null }
+    fabricante        = if ($cs) { $cs.Manufacturer } else { $bios.SystemManufacturer }
+    modelo            = if ($cs) { $cs.Model } else { $bios.SystemProductName }
+    so                = if ($os) { $os.Caption } else { $name }
+    version           = if ($os) { $os.Version } elseif ($reg) { "10.0.$build" + $(if ($reg.DisplayVersion) { " ($($reg.DisplayVersion))" }) } else { $null }
+    compilacion       = if ($os) { $os.BuildNumber } elseif ($reg) { "$build.$($reg.UBR)" } else { $null }
+    arquitectura      = if ($os) { $os.OSArchitecture } elseif ([Environment]::Is64BitOperatingSystem) { '64 bits' } else { '32 bits' }
+    procesador        = if ($cpu) { $cpu.Name.Trim() } elseif ($cpur) { ([string]$cpur.ProcessorNameString).Trim() } else { $null }
     nucleos           = $cpu.NumberOfCores
-    hilos             = $cpu.NumberOfLogicalProcessors
-    mhz               = $cpu.MaxClockSpeed
-    memoria_instalada = $mem
-    memoria_visible   = $cs.TotalPhysicalMemory
-    arranque          = if ($os) { $os.LastBootUpTime.ToString('o') } else { $null }
+    hilos             = if ($cpu) { $cpu.NumberOfLogicalProcessors } else { [Environment]::ProcessorCount }
+    mhz               = if ($cpu) { $cpu.MaxClockSpeed } else { $cpur.'~MHz' }
+    memoria_instalada = if ($mem) { $mem } else { $nat.mem }
+    memoria_visible   = if ($cs) { $cs.TotalPhysicalMemory } else { $ci.TotalPhysicalMemory }
+    arranque          = if ($os) { $os.LastBootUpTime.ToString('o') } elseif ($nat) { (Get-Date).AddMilliseconds(-[double]$nat.up).ToString('o') } else { $null }
+    fuente            = if ($os) { 'WMI/CIM' } else { 'Registro, .NET y API de Windows (sin WMI)' }
 }
 """
 
@@ -66,31 +77,48 @@ def system_info(session: Session) -> OpResult:
         d = op.data or {}
         op.data = d
         missing = [label for key, label, _ in SYSTEM_FIELDS if d.get(key) in (None, "")]
+        op.params["fuente"] = d.get("fuente")
         op.verified = bool(d.get("equipo"))
-        op.message = "Datos obtenidos." + (f" No disponibles: {', '.join(missing)}." if missing else "")
+        op.message = (f"Datos obtenidos ({d.get('fuente')})." +
+                      (f" No disponibles: {', '.join(missing)}." if missing else ""))
     return session.record(op)
 
 
 # -- Acción 6 ---------------------------------------------------------------
 def _cpu_body(interval_ms: int) -> str:
-    return f"""
+    """Dos muestras separadas por el intervalo. Con WMI: contador bruto de _Total. Sin WMI: GetSystemTimes
+    (tiempo inactivo, de núcleo y de usuario de todos los procesadores); ambos independientes del idioma."""
+    return PS_NOWMI_FN + f"""
 $q = "SELECT PercentProcessorTime, Timestamp_Sys100NS FROM Win32_PerfRawData_PerfOS_Processor WHERE Name='_Total'"
+$fuente = 'Win32_PerfRawData_PerfOS_Processor (_Total)'
 $t0 = Get-Date
-$a = Get-CimInstance -Query $q
-Start-Sleep -Milliseconds {ps_int(interval_ms)}
-$b = Get-CimInstance -Query $q
+try {{
+    $a = Get-CimInstance -Query $q -ErrorAction Stop
+    Start-Sleep -Milliseconds {ps_int(interval_ms)}
+    $b = Get-CimInstance -Query $q -ErrorAction Stop
+    $dt = [double]$b.Timestamp_Sys100NS - [double]$a.Timestamp_Sys100NS
+    $di = [double]$b.PercentProcessorTime - [double]$a.PercentProcessorTime   # acumula tiempo INACTIVO
+}} catch {{
+    Use-CsNative
+    $fuente = 'GetSystemTimes (API de Windows, sin WMI)'
+    $i0 = 0L; $k0 = 0L; $u0 = 0L; $i1 = 0L; $k1 = 0L; $u1 = 0L
+    $t0 = Get-Date
+    [void][CoreSync.Native]::GetSystemTimes([ref]$i0, [ref]$k0, [ref]$u0)
+    Start-Sleep -Milliseconds {ps_int(interval_ms)}
+    [void][CoreSync.Native]::GetSystemTimes([ref]$i1, [ref]$k1, [ref]$u1)
+    $dt = [double](($k1 - $k0) + ($u1 - $u0))            # el tiempo de núcleo incluye el inactivo
+    $di = [double]($i1 - $i0)
+}}
 $t1 = Get-Date
-# PercentProcessorTime (bruto) acumula tiempo INACTIVO en unidades de 100 ns.
-$dt = [double]$b.Timestamp_Sys100NS - [double]$a.Timestamp_Sys100NS
-$di = [double]$b.PercentProcessorTime - [double]$a.PercentProcessorTime
 $uso = if ($dt -gt 0) {{ [math]::Round([math]::Max(0, [math]::Min(100, (1 - $di / $dt) * 100)), 1) }} else {{ $null }}
 [pscustomobject]@{{
     porcentaje   = $uso
     inicio       = $t0.ToString('o')
     fin          = $t1.ToString('o')
     intervalo_ms = {ps_int(interval_ms)}
-    medido_ms    = [math]::Round($dt / 10000, 0)
+    medido_ms    = [math]::Round(($t1 - $t0).TotalMilliseconds, 0)
     logicos      = [Environment]::ProcessorCount
+    fuente       = $fuente
 }}
 """
 
@@ -101,6 +129,7 @@ def cpu_usage(session: Session, record: bool = True) -> OpResult:
                                                     "fuente": "Win32_PerfRawData_PerfOS_Processor (_Total)"})
     if run_body(session, op, _cpu_body(interval_ms), timeout_s=30 + interval_ms / 1000):
         d = op.data or {}
+        op.params["fuente"] = d.get("fuente") or op.params["fuente"]
         value = d.get("porcentaje")
         op.verified = value is not None and 0 <= value <= 100
         op.message = f"CPU {value} % medido entre {_hms(d.get('inicio'))} y {_hms(d.get('fin'))}."
@@ -118,14 +147,17 @@ def _cpu_load_body(seconds: int, max_procs: int) -> str:
     # (y la propia sesión SSH) siguen respondiendo durante la carga.
     return f"""
 $n = [Math]::Min([Environment]::ProcessorCount, {ps_int(max_procs)})
-$loop = '[Diagnostics.Process]::GetCurrentProcess().PriorityClass=''BelowNormal'';$end=(Get-Date).AddSeconds({ps_int(seconds)});while((Get-Date) -lt $end){{}};#{TEST_MARKER}'
+$loop = '[Diagnostics.Process]::GetCurrentProcess().PriorityClass=''Idle'';$end=(Get-Date).AddSeconds({ps_int(seconds)});while((Get-Date) -lt $end){{}};#{TEST_MARKER}'
 $procs = @(1..$n | ForEach-Object {{
     Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile', '-Command', $loop -WindowStyle Hidden -PassThru
 }})
 $ids = @($procs | ForEach-Object {{ $_.Id }})
+$pidsFile = Join-Path $env:TEMP '{TEST_MARKER}.pids'
+Set-Content -LiteralPath $pidsFile -Value $ids   # permite detener/identificar la carga sin WMI
 $procs | Wait-Process -Timeout {ps_int(seconds + 15)} -ErrorAction SilentlyContinue
 $restantes = @($procs | Where-Object {{ -not $_.HasExited }})
 $restantes | Stop-Process -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $pidsFile -Force -ErrorAction SilentlyContinue
 [pscustomobject]@{{ procesos = $n; pids = $ids; segundos = {ps_int(seconds)}; forzados = $restantes.Count }}
 """
 
@@ -148,15 +180,26 @@ def generate_cpu_load(session: Session, seconds: int = 20, max_procs: int = 16) 
 
 
 def _stop_load_body() -> str:
-    return f"""
+    return PS_NOWMI_FN + f"""
 $marca = '*;#{TEST_MARKER}*'
-$antes = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
-    Where-Object {{ $_.CommandLine -like $marca -and $_.ProcessId -ne $PID }})
-$antes | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}
+$pidsFile = Join-Path $env:TEMP '{TEST_MARKER}.pids'
+function Get-Carga {{
+    try {{
+        @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction Stop |
+            Where-Object {{ $_.CommandLine -like $marca -and $_.ProcessId -ne $PID }} | ForEach-Object {{ [int]$_.ProcessId }})
+    }} catch {{   # sin WMI: solo los PID que registró la carga (y que siguen siendo powershell)
+        if (Test-Path -LiteralPath $pidsFile) {{
+            @(Get-Content -LiteralPath $pidsFile | ForEach-Object {{ Get-Process -Id ([int]$_) -ErrorAction SilentlyContinue }} |
+              Where-Object {{ $_.ProcessName -eq 'powershell' -and $_.Id -ne $PID }} | ForEach-Object {{ $_.Id }})
+        }} else {{ @() }}
+    }}
+}}
+$antes = @(Get-Carga)
+$antes | ForEach-Object {{ Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }}
 Start-Sleep -Milliseconds 500
-$quedan = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
-    Where-Object {{ $_.CommandLine -like $marca -and $_.ProcessId -ne $PID }})
-[pscustomobject]@{{ terminados = @($antes | ForEach-Object {{ $_.ProcessId }}); quedan = $quedan.Count }}
+$quedan = @(Get-Carga)
+if (-not $quedan) {{ Remove-Item -LiteralPath $pidsFile -Force -ErrorAction SilentlyContinue }}
+[pscustomobject]@{{ terminados = $antes; quedan = $quedan.Count }}
 """
 
 
@@ -175,12 +218,22 @@ def stop_cpu_load(session: Session, record: bool = True) -> OpResult:
 
 
 # -- Acción 7 ---------------------------------------------------------------
-_RAM = r"""
-$os = Get-CimInstance Win32_OperatingSystem
+_RAM = PS_NOWMI_FN + r"""
+try {
+    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+    $total = [long]$os.TotalVisibleMemorySize; $libre = [long]$os.FreePhysicalMemory
+    $fuente = 'Win32_OperatingSystem: TotalVisibleMemorySize y FreePhysicalMemory (KiB)'
+} catch {
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    $ci = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+    $total = [long]($ci.TotalPhysicalMemory / 1KB); $libre = [long]($ci.AvailablePhysicalMemory / 1KB)
+    $fuente = 'ComputerInfo (.NET, GlobalMemoryStatusEx): memoria física total y disponible (sin WMI)'
+}
 [pscustomobject]@{
-    total_kib = $os.TotalVisibleMemorySize
-    libre_kib = $os.FreePhysicalMemory
+    total_kib = $total
+    libre_kib = $libre
     instante  = (Get-Date).ToString('o')
+    fuente    = $fuente
 }
 """
 RAM_SOURCE = "Win32_OperatingSystem: TotalVisibleMemorySize y FreePhysicalMemory (KiB)"
@@ -193,27 +246,41 @@ def ram_usage(session: Session) -> OpResult:
         total = int(d.get("total_kib") or 0) * KIB
         free = int(d.get("libre_kib") or 0) * KIB
         op.data = {"total": total, "disponible": free, "usada": total - free, "instante": d.get("instante")}
+        op.params["fuente"] = d.get("fuente") or op.params["fuente"]
         op.verified = total > 0 and 0 <= free <= total
         op.message = f"RAM usada {(total - free) * 100 / total:.1f} %." if total else "Datos inválidos."
     return session.record(op)
 
 
 # -- Acción 8 ---------------------------------------------------------------
-_STORAGE = r"""
+_STORAGE = PS_NOWMI_FN + r"""
 $vols = @{}
-try { Get-Volume | Where-Object DriveLetter | ForEach-Object { $vols[[string]$_.DriveLetter] = $_ } } catch { }
-@(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' | ForEach-Object {
-    $v = $vols[$_.DeviceID.TrimEnd(':')]
-    [pscustomobject]@{
-        unidad          = $_.DeviceID
-        etiqueta        = $_.VolumeName
-        sistema         = $_.FileSystem
-        total           = $_.Size
-        libre           = $_.FreeSpace
-        contraste_total = if ($v) { $v.Size } else { $null }
-        contraste_libre = if ($v) { $v.SizeRemaining } else { $null }
-    }
-})
+try { Get-Volume -ErrorAction Stop | Where-Object DriveLetter | ForEach-Object { $vols[[string]$_.DriveLetter] = $_ } } catch { }
+try {
+    $discos = @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop | ForEach-Object {
+        $v = $vols[$_.DeviceID.TrimEnd(':')]
+        [pscustomobject]@{
+            unidad = $_.DeviceID; etiqueta = $_.VolumeName; sistema = $_.FileSystem; total = $_.Size; libre = $_.FreeSpace
+            contraste_total = if ($v) { $v.Size } else { $null }; contraste_libre = if ($v) { $v.SizeRemaining } else { $null }
+            fuente = 'Win32_LogicalDisk'; fuente_contraste = 'Get-Volume'
+        }
+    })
+} catch {
+    # Sin WMI: System.IO.DriveInfo, contrastado con la API de Windows GetDiskFreeSpaceEx.
+    Use-CsNative
+    $discos = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object {
+        $letra = $_.Name.Substring(0, 1)
+        $av = [uint64]0; $tot = [uint64]0; $fr = [uint64]0
+        $ok = [CoreSync.Native]::GetDiskFreeSpaceEx($_.Name, [ref]$av, [ref]$tot, [ref]$fr)
+        [pscustomobject]@{
+            unidad = "${letra}:"; etiqueta = $_.VolumeLabel; sistema = $_.DriveFormat; total = $_.TotalSize; libre = $_.TotalFreeSpace
+            contraste_total = if ($ok) { [long]$tot } else { $null }
+            contraste_libre = if ($ok) { [long]$fr } else { $null }
+            fuente = 'System.IO.DriveInfo (sin WMI)'; fuente_contraste = 'GetDiskFreeSpaceEx (API de Windows)'
+        }
+    })
+}
+$discos
 """
 
 
@@ -230,17 +297,23 @@ def storage(session: Session) -> OpResult:
             d["coincide"] = (None if ct is None or total is None
                              else ct == total and abs((cf or 0) - (free or 0)) <= max(total * 0.001, 1))
         op.data = drives
+        if drives:
+            op.params.update(fuente=drives[0].get("fuente"), contraste=drives[0].get("fuente_contraste"))
         op.verified = bool(drives) and all(d["coincide"] is not False for d in drives)
         op.message = f"{len(drives)} unidad(es) fija(s)." + (
-            "" if op.verified else " El contraste con Get-Volume no coincide en alguna unidad.")
+            "" if op.verified else f" El contraste con {op.params.get('contraste')} no coincide en alguna unidad.")
     return session.record(op)
 
 
 # -- Acción 9 ---------------------------------------------------------------
 def _processes_body(interval_ms: int) -> str:
-    return f"""
+    return PS_NOWMI_FN + f"""
 $cmd = @{{}}
-Get-CimInstance Win32_Process -Property ProcessId, CommandLine | ForEach-Object {{ $cmd[[int]$_.ProcessId] = $_.CommandLine }}
+try {{ Get-CimInstance Win32_Process -Property ProcessId, CommandLine -ErrorAction Stop |
+       ForEach-Object {{ $cmd[[int]$_.ProcessId] = $_.CommandLine }} }}
+catch {{ # sin WMI: los procesos de la carga de prueba se reconocen por los PID que registró al lanzarlos
+    $f = Join-Path $env:TEMP '{TEST_MARKER}.pids'
+    if (Test-Path -LiteralPath $f) {{ Get-Content -LiteralPath $f | ForEach-Object {{ $cmd[[int]$_] = ';#{TEST_MARKER}' }} }} }}
 $a = @{{}}
 Get-Process | ForEach-Object {{ $a[$_.Id] = $_.CPU }}
 $t0 = Get-Date
@@ -267,7 +340,8 @@ $n = [Environment]::ProcessorCount
 def processes(session: Session) -> OpResult:
     interval_ms = int(session.config.lab.cpu_interval_s * 1000)
     op = OpResult(9, "Consultar procesos",
-                  params={"intervalo_ms": interval_ms, "fuente": "Get-Process + Win32_Process.CommandLine"})
+                  params={"intervalo_ms": interval_ms,
+                          "fuente": "Get-Process + Win32_Process.CommandLine (sin WMI: PID registrados de la carga)"})
     if run_body(session, op, _processes_body(interval_ms), timeout_s=60):
         procs = as_list(op.data)
         op.data = procs
@@ -285,11 +359,12 @@ def resource_summary(session: Session) -> list[OpResult]:
 
 def _live_body(interval_ms: int) -> str:
     return (f"$cpu = & {{ {_cpu_body(interval_ms)} }}\n$ram = & {{ {_RAM} }}\n" + r"""
-$d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'"
+$letra = $env:SystemDrive.TrimEnd(':')
+$d = New-Object IO.DriveInfo $letra
 [pscustomobject]@{
     cpu = $cpu.porcentaje; instante = $cpu.fin
     ram_total = [long]$ram.total_kib * 1024; ram_libre = [long]$ram.libre_kib * 1024
-    disco = $d.DeviceID; disco_total = $d.Size; disco_libre = $d.FreeSpace
+    disco = "$letra`:"; disco_total = $d.TotalSize; disco_libre = $d.TotalFreeSpace
 }
 """)
 

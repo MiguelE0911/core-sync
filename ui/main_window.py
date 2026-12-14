@@ -236,7 +236,13 @@ class DashboardPage(QWidget):
         self.btn_test = fluent.button("Probar conexión", "test")
         self.btn_connect.clicked.connect(lambda: self.on_connect and self.on_connect())
         self.btn_test.clicked.connect(lambda: self.on_test and self.on_test())
-        btns = QVBoxLayout(); btns.addStretch(); btns.addWidget(self.btn_connect); btns.addWidget(self.btn_test); btns.addStretch()
+        self.btn_shift = fluent.button("Cerrar turno", "lock", "subtle")
+        self.btn_shift.setToolTip("Servicio autorizado en Running, puerto accesible, historial e informe guardados "
+                                  "y conexiones cerradas.")
+        self.btn_shift.clicked.connect(lambda: self.on_shift and self.on_shift())
+        self.on_shift = None
+        btns = QVBoxLayout(); btns.addStretch(); btns.addWidget(self.btn_connect); btns.addWidget(self.btn_test)
+        btns.addWidget(self.btn_shift); btns.addStretch()
         hero.addWidget(self.hero_icon); hero.addLayout(col, 1); hero.addLayout(btns)
         self.hero.add(hero)
 
@@ -273,7 +279,7 @@ class DashboardPage(QWidget):
         for i, (text, sub, ic, target) in enumerate((
                 ("Explorar archivos", "Enviar, descargar y copiar", "folder_open", (4, 0)),
                 ("Respaldos", "Crear, restaurar y devolver", "package", (4, 1)),
-                ("Puerto de práctica", "Diagnóstico de la acción 15", "port", (3, 4)),
+                ("Servicios", "Estado y servicio autorizado", "service", (3, 3)),
                 ("Historial e informe", "Sincronizar y generar", "report", (5, None)))):
             c = fluent.Card(text, sub, ic, clickable=True)
             c.clicked.connect(lambda t=target: self.on_navigate and self.on_navigate(*t))
@@ -372,6 +378,7 @@ class DashboardPage(QWidget):
         fluent.style_button(self.btn_connect, "disconnect" if connected else "connect", "subtle" if connected else "accent")
         self.btn_connect.style().unpolish(self.btn_connect); self.btn_connect.style().polish(self.btn_connect)
         self.btn_res.setEnabled(connected)
+        self.btn_shift.setEnabled(connected)
         self.btn_res.setToolTip("Mide CPU, RAM y disco y lo registra en el historial (acciones 6, 7 y 8)." if connected
                                 else "Requiere conexión activa con BOSGAME.")
 
@@ -506,6 +513,7 @@ class MainWindow(QMainWindow):
         self.dashboard.on_connect = self.connection_page.on_connect_toggle
         self.dashboard.on_test = self._test_from_dashboard
         self.dashboard.on_navigate = self.navigate
+        self.dashboard.on_shift = self.connection_page.open_shift
 
         content = QWidget(); content.setObjectName("content")
         content.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -628,6 +636,6 @@ class MainWindow(QMainWindow):
             anim.start(QPropertyAnimation.DeletionPolicy.DeleteWhenStopped)
 
     def closeEvent(self, event) -> None:
-        # Cerrar la sesión remota libera transporte y canales SFTP.
+        # Cerrar la sesión remota libera WinRM/SMB (o SSH/SFTP).
         self.session.backend.close()
         super().closeEvent(event)

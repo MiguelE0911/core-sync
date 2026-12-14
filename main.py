@@ -38,8 +38,33 @@ def smoke_test(app: QApplication, out: Path) -> int:
         result["resources"] = sorted(p.name for p in RESOURCES.rglob("*") if p.is_file())
         result["keyring_backend"] = type(keyring.get_keyring()).__name__
         result["paramiko"] = paramiko.__version__
+        # Mecanismo PSRP + SMB empaquetado (BOSGAME-SRV): las bibliotecas deben cargarse dentro del .exe.
+        import pypsrp, pypsrp.powershell, pypsrp.wsman, smbclient, smbprotocol  # noqa: F401,E401
+        result["pypsrp"] = getattr(pypsrp, "__version__", "incluido")
+        result["smbprotocol"] = getattr(smbprotocol, "__version__", "incluido")
+        result["mecanismo_por_defecto"] = AppConfig().connection.mechanism
+        # Opcional: prueba real de PSRP + SMB desde el ejecutable empaquetado. Solo con variables de entorno
+        # (CORESYNC_SMOKE_ADDRESS/USER/PASSWORD/SHARE); la contraseña no se escribe en el informe.
+        import os
+        if os.environ.get("CORESYNC_SMOKE_ADDRESS"):
+            from remote.backend import ConnectParams
+            from remote.psrp_backend import PSRPBackend
+            b = PSRPBackend()
+            try:
+                b.connect(ConnectParams(os.environ["CORESYNC_SMOKE_ADDRESS"], 5985, os.environ["CORESYNC_SMOKE_USER"],
+                                        os.environ["CORESYNC_SMOKE_PASSWORD"], 8,
+                                        smb_share=os.environ.get("CORESYNC_SMOKE_SHARE", "Laboratorio"),
+                                        base_path=os.environ.get("CORESYNC_SMOKE_BASE", r"C:\Laboratorio")))
+                r = b.run_ps("$env:COMPUTERNAME", 30)
+                result["psrp_equipo"] = r.data if r.ok else r.error
+                result["smb_recurso"] = b.check_smb()
+            except Exception as e:  # noqa: BLE001
+                result["psrp_error"] = f"{type(e).__name__}: {e}"
+            finally:
+                b.close()
         win.close()
-        result["ok"] = result["nav_icons"] and "fail" not in result["keyring_backend"].lower()
+        result["ok"] = (result["nav_icons"] and "fail" not in result["keyring_backend"].lower()
+                        and "psrp_error" not in result)
     except Exception as e:  # el informe debe existir aunque falle
         result.update(ok=False, error=f"{type(e).__name__}: {e}")
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

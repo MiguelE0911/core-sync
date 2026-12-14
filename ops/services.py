@@ -9,7 +9,7 @@ import re
 
 from app.session import Session
 from core.result import OpResult
-from remote.ps import as_list, ps_str, ps_str_array
+from remote.ps import PS_NOWMI_FN, as_list, ps_str, ps_str_array
 from ops.common import run_body
 
 SERVICE_NAME_RE = re.compile(r"[A-Za-z0-9_.\-]{1,80}")
@@ -31,34 +31,63 @@ def validate_service_name(name: str) -> str:
 # -- Acción 13 ------------------------------------------------------------------
 def _query_body(names: list[str]) -> str:
     """Una sola lectura del Administrador de servicios y una de WMI (antes: dos consultas por servicio)."""
-    return f"""
+    return PS_NOWMI_FN + f"""
 $nombres = {ps_str_array(names)}
 $svc = @{{}}
-Get-Service -ErrorAction SilentlyContinue | ForEach-Object {{ $svc[$_.Name.ToLower()] = $_ }}
+$sinPermiso = @{{}}
+# Cada servicio por su nombre: una cuenta estándar en sesión remota no puede ENUMERAR el Administrador de
+# servicios, pero sí abrir un servicio concreto. sc.exe distingue «no existe» (1060) de «acceso denegado» (5).
+foreach ($n in $nombres) {{
+    $s = Get-Service -Name $n -ErrorAction SilentlyContinue
+    if ($s) {{ $svc[$n.ToLower()] = $s; continue }}
+    $sc = (sc.exe query $n) -join ' '
+    if ($sc -match 'OpenService[^0-9]*5:') {{ $sinPermiso[$n.ToLower()] = $true }}   # 5 = acceso denegado; 1060 = no existe
+}}
 $wmi = @{{}}
-Get-CimInstance Win32_Service -ErrorAction SilentlyContinue | ForEach-Object {{ $wmi[$_.Name.ToLower()] = $_ }}
+$conWmi = $true
+try {{ Get-CimInstance Win32_Service -ErrorAction Stop | ForEach-Object {{ $wmi[$_.Name.ToLower()] = $_ }} }}
+catch {{ $conWmi = $false }}   # cuenta estándar por PSRP: PID con sc.exe y cuenta/ejecutable desde el registro
 @(foreach ($n in $nombres) {{
     $s = $svc[$n.ToLower()]
+    if ($sinPermiso[$n.ToLower()]) {{
+        [pscustomobject]@{{ nombre = $n; existe = $true; estado = 'Sin permiso de consulta'; sin_permiso = $true }}; continue }}
     if (-not $s) {{ [pscustomobject]@{{ nombre = $n; existe = $false }}; continue }}
     $w = $wmi[$s.Name.ToLower()]
+    $reg = if (-not $w) {{ Get-ItemProperty -LiteralPath "HKLM:\\SYSTEM\\CurrentControlSet\\Services\\$($s.Name)" -ErrorAction SilentlyContinue }}
+    $svcPid = if ($w) {{ [int]$w.ProcessId }} elseif ([string]$s.Status -eq 'Running') {{ Get-SvcPid $s.Name }} else {{ 0 }}
     [pscustomobject]@{{
         nombre  = $s.Name
         existe  = $true
         mostrar = $s.DisplayName
         estado  = [string]$s.Status
         inicio  = [string]$s.StartType
-        pid     = if ($w -and $w.ProcessId) {{ [int]$w.ProcessId }} else {{ $null }}
-        cuenta  = if ($w) {{ $w.StartName }} else {{ $null }}
-        ruta    = if ($w) {{ $w.PathName }} else {{ $null }}
+        pid     = if ($svcPid) {{ $svcPid }} else {{ $null }}
+        cuenta  = if ($w) {{ $w.StartName }} elseif ($reg) {{ $reg.ObjectName }} else {{ $null }}
+        ruta    = if ($w) {{ $w.PathName }} elseif ($reg) {{ $reg.ImagePath }} else {{ $null }}
     }}
 }})
 """
 
 
 _LIST_ALL = r"""
-@(Get-Service -ErrorAction SilentlyContinue | Sort-Object DisplayName | ForEach-Object {
-    [pscustomobject]@{ nombre = $_.Name; mostrar = $_.DisplayName; estado = [string]$_.Status; inicio = [string]$_.StartType }
-})
+$todos = $null
+try { $todos = @(Get-Service -ErrorAction Stop) } catch { }
+if ($todos) {
+    @($todos | Sort-Object DisplayName | ForEach-Object {
+        [pscustomobject]@{ nombre = $_.Name; mostrar = $_.DisplayName; estado = [string]$_.Status; inicio = [string]$_.StartType } })
+} else {
+    # Sin permiso para enumerar (cuenta estándar por PSRP): nombres desde el registro y estado servicio por servicio.
+    $inicio = @{ 0 = 'Boot'; 1 = 'System'; 2 = 'Automatic'; 3 = 'Manual'; 4 = 'Disabled' }
+    @(Get-ChildItem 'HKLM:\SYSTEM\CurrentControlSet\Services' -ErrorAction SilentlyContinue | ForEach-Object {
+        $r = Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction SilentlyContinue
+        if ($r -and ($r.Type -band 0x30) -and $r.ImagePath) {
+            $s = Get-Service -Name $_.PSChildName -ErrorAction SilentlyContinue
+            $mostrar = if ($s) { $s.DisplayName } elseif ($r.DisplayName -and -not ([string]$r.DisplayName).StartsWith('@')) { $r.DisplayName } else { $_.PSChildName }
+            [pscustomobject]@{ nombre = $_.PSChildName; mostrar = $mostrar
+                               estado = if ($s) { [string]$s.Status } else { 'Sin permiso de consulta' }
+                               inicio = $inicio[[int]$r.Start] }
+        } } | Sort-Object mostrar)
+}
 """
 
 
@@ -75,7 +104,7 @@ def list_all(session: Session) -> OpResult:
 def query_services(session: Session) -> OpResult:
     lab = session.config.lab
     names = list(dict.fromkeys(lab.services_to_query + ([lab.practice_service] if lab.practice_service else [])))
-    op = OpResult(13, "Consultar servicios", params={"servicios": names, "fuente": "Get-Service + Win32_Service"})
+    op = OpResult(13, "Consultar servicios", params={"servicios": names, "fuente": "Get-Service por nombre + Win32_Service (sin WMI: sc.exe y registro)"})
     if not names:
         op.error = "No hay servicios definidos. Añádelos en 'Servicios a consultar' (Conexión y operador)."
         return session.record(op)
@@ -85,10 +114,13 @@ def query_services(session: Session) -> OpResult:
             r["practica"] = r["nombre"].lower() == lab.practice_service.lower() if lab.practice_service else False
         op.data = rows
         missing = [r["nombre"] for r in rows if not r["existe"]]
+        denied = [r["nombre"] for r in rows if r.get("sin_permiso")]
         op.verified = len(rows) == len(names)
         op.message = (f"{len(rows)} servicio(s): "
                       + ", ".join(f"{r['nombre']} = {r.get('estado') or 'no existe'}" for r in rows) + "."
-                      + (f" No existen en BOSGAME: {', '.join(missing)}." if missing else ""))
+                      + (f" No existen en BOSGAME: {', '.join(missing)}." if missing else "")
+                      + (f" Existen, pero la cuenta actual no tiene permiso para consultarlos: {', '.join(denied)} "
+                         "(servicios de infraestructura)." if denied else ""))
     return session.record(op)
 
 
@@ -97,11 +129,11 @@ def service_body(name: str, action: str, wait_s: int = 30) -> str:
     """Plantilla controlada: ejecuta la acción sobre UN servicio y devuelve el estado antes/después."""
     cmdlet, target, _ = ACTIONS[action]
     name = validate_service_name(name)
-    return f"""
+    return PS_NOWMI_FN + f"""
 $n = {ps_str(name)}
 $svc = Get-Service -Name $n
 $antes = [string]$svc.Status
-$pidAntes = [int](Get-CimInstance Win32_Service -Filter "Name='$n'").ProcessId
+$pidAntes = Get-SvcPid $n
 {cmdlet} -Name $n
 $svc = Get-Service -Name $n
 try {{ $svc.WaitForStatus('{target}', [TimeSpan]::FromSeconds({int(wait_s)})) }} catch {{ }}
@@ -112,7 +144,7 @@ $svc = Get-Service -Name $n
     despues     = [string]$svc.Status
     esperado    = '{target}'
     pid_antes   = $pidAntes
-    pid_despues = [int](Get-CimInstance Win32_Service -Filter "Name='$n'").ProcessId
+    pid_despues = Get-SvcPid $n
     instante    = (Get-Date).ToString('o')
 }}
 """
@@ -132,8 +164,9 @@ def evaluate_service_result(op: OpResult, action: str) -> None:
 
 def permission_hint(session: Session, error: str) -> str:
     low = error.lower()
-    if not session.remote.is_admin or "cannot open" in low or "access" in low or "acceso" in low:
-        return error + " Administrar servicios requiere una cuenta administradora en BOSGAME."
+    if "cannot open" in low or "access" in low or "acceso" in low or "permiso" in low or "no se puede abrir" in low:
+        return (error + " La cuenta actual no tiene permiso sobre este servicio: solo se administra el servicio "
+                "autorizado (p. ej. SemestralTCP); no se deben elevar privilegios.")
     return error
 
 

@@ -73,8 +73,8 @@ def hms(iso: str | None) -> str:
 class ConnectedSection(QWidget):
     """Base: deshabilita los botones remotos sin conexión y muestra el estado de cada consulta.
 
-    - remote_buttons: requieren sesión SSH.
-    - local_buttons: funcionan sin SSH (p. ej. sondas desde el cliente); solo se
+    - remote_buttons: requieren sesión remota (PSRP o SSH).
+    - local_buttons: funcionan sin sesión remota (p. ej. sondas desde el cliente); solo se
       deshabilitan mientras hay una operación en curso.
     """
 

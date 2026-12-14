@@ -1,12 +1,48 @@
 # Banco de pruebas: una VM Windows «BOSGAME» en una laptop con Linux Mint
 
-CoreSync solo administra servidores Windows: ejecuta `powershell.exe -EncodedCommand` (PowerShell 5.1), consulta CIM/WMI, `Get-NetTCPConnection` y `Get-Service`, transfiere por el SFTP de OpenSSH para Windows y usa rutas como `C:\Laboratorio`. Una laptop con Linux no puede hacer de BOSGAME directamente.
+CoreSync solo administra servidores Windows: ejecuta PowerShell 5.1 en el equipo remoto (por PSRP/WinRM o, como alternativa, por SSH), transfiere archivos por SMB (o SFTP) y usa rutas como `C:\Laboratorio`. Una laptop con Linux no puede hacer de BOSGAME directamente: se usa una VM Windows dentro de ella.
 
 La solución es alojar en la laptop Mint una **máquina virtual con Windows 10** (VirtualBox, red puenteada) que se comporte como BOSGAME. La laptop Windows ejecuta CoreSync y se conecta a la IP de la VM como si fuera la mini PC. No requiere cambios en el código.
 
 Pensado para una laptop con **4 GB de RAM**: la VM usa 2 GB y, una vez configurada, corre sin ventana.
 
 ---
+
+## 0. Imitar a BOSGAME-SRV (mecanismo de la evaluación: PSRP + SMB)
+
+El semestral usa **BOSGAME-SRV** con PSRP/WinRM (5985), SMB (445), una cuenta **estándar** y el servicio **SemestralTCP** en 18080. Con la VM ya creada (secciones A–C), se prepara así, **como administrador dentro de la VM** (o por la sesión SSH de administrador):
+
+```powershell
+# Copia docs\practica\preparar_bosgame_srv.ps1 y servicio_practica.ps1 a la VM, en la misma carpeta
+.\preparar_bosgame_srv.ps1 -Clave (Read-Host "Contraseña de la cuenta de práctica")
+```
+
+El script (idempotente) crea el usuario **Semestral** sin administrador y lo añade a «Usuarios de administración remota», habilita WinRM sin tráfico sin cifrar, comparte `C:\Laboratorio` como **Laboratorio** (modificar) y `C:\EvaluacionSemestral` como **EvaluacionSemestral** (lectura, con archivos de ejemplo), abre el firewall de uso compartido e instala **SemestralTCP** en 18080 con inicio automático retrasado, dando a Semestral permiso para consultarlo, iniciarlo, detenerlo y reiniciarlo (**solo** ese servicio). La contraseña no se guarda en ningún archivo.
+
+Comprobación desde el cliente:
+```powershell
+445,5985,18080 | ForEach-Object { Test-NetConnection <IP-VM> -Port $_ -InformationLevel Quiet }
+```
+
+Configuración en CoreSync (Conexión y operador):
+
+| Campo | Valor |
+|---|---|
+| Nombre esperado / IP / Puerto | Nombre de la VM (p. ej. `BOSGAME`) / IP de la VM / `5985` |
+| Recurso SMB | `Laboratorio` |
+| Usuario | `<NOMBRE-VM>\Semestral` |
+| Carpeta base | `C:\Laboratorio` |
+| Puertos TCP autorizados | `445, 5985, 18080` |
+| Servicio y puerto autorizados | `SemestralTCP` / `18080` |
+| Servicios a consultar | `SemestralTCP, WinRM, LanmanServer` |
+| Ruta revelada (acción 25) | `\\<IP-VM>\EvaluacionSemestral` |
+
+Qué esperar con la cuenta estándar (igual que en BOSGAME-SRV):
+- Sin WMI/CIM: CoreSync usa alternativas e indica la fuente (registro, .NET, API de Windows, `sc.exe`, `netstat`).
+- WinRM y LanmanServer aparecen como «Sin permiso de consulta»; SemestralTCP se consulta y administra normalmente.
+- Tiempos medidos en la VM (2 vCPU, 2 GB): comandos de 0,1 a 0,5 s; subir o bajar 3 MB por SMB, 0,3 s; con la carga de prueba al 100 %, medir la CPU tarda 2,5 s y «Detener carga», 1 s.
+
+Las secciones A–H siguientes describen cómo crear la VM y el mecanismo alternativo SSH + SFTP que se usó al principio.
 
 ## A. Preparar la laptop Mint (una vez)
 

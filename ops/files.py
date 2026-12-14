@@ -191,6 +191,12 @@ def _finish_transfer(op: OpResult, mon: tr.TransferMonitor, state: str) -> None:
                       "tiempos_s": {k: round(v, 3) for k, v in snap.phases.items()}})
 
 
+def smb_direct(session: Session, path: str) -> bool:
+    """Ruta UNC con el mecanismo PSRP + SMB: se lee por SMB desde el cliente.
+    (PowerShell remoto no puede abrir rutas de red con NTLM: es la limitación del «doble salto».)"""
+    return path.startswith("\\\\") and hasattr(session.backend, "sha256")
+
+
 def download_to(session: Session, op: OpResult, remote_full: str, local_dir: Path, read_only_source: bool,
                 progress: Progress | None, cancel: threading.Event | None, inside_root: bool = True,
                 record: bool = True) -> OpResult:
@@ -211,23 +217,36 @@ $i = Get-Item -LiteralPath $f -Force
     op.command = (f"[BOSGAME] {check}; Get-Item (tamaño)\n[SFTP] get {remote_full} → {part}\n"
                   f"[BOSGAME] SHA-256 de {remote_full}\n"
                   f"[cliente] SHA-256 de {part.name} → renombrar a {final.name} solo si coinciden")
+    direct = smb_direct(session, remote_full)
+    if direct:
+        op.command = (f"[SMB] stat {remote_full}\n[SMB] leer {remote_full} → {part}\n"
+                      f"[cliente] SHA-256 del original (leído por SMB) y de {part.name} → renombrar solo si coinciden")
     try:
-        res = session.run_ps(stat, timeout_s=60)
-        if not res.ok:
-            raise RemoteError(res.error)
-        info = res.data
+        if direct:
+            entry = session.backend.stat(remote_full)
+            if entry is None or entry.is_dir:
+                raise RemoteError(f"El archivo no existe: {remote_full}")
+            info = {"bytes": entry.bytes}
+        else:
+            res = session.run_ps(stat, timeout_s=60)
+            if not res.ok:
+                raise RemoteError(res.error)
+            info = res.data
         mon.total = int(info["bytes"])
         mon.check_cancel()
         mon.phase(tr.TRANSFERRING)
         session.backend.download(remote_full, str(part), progress=mon)
         mon.done = mon.total
         mon.phase(tr.VERIFYING)
-        res = session.run_ps(PS_INSIDE_FN + PS_SHA256_FN + f"$root = {ps_str(session.personal_root)}\n"
-                                     + check + "\n[pscustomobject]@{ hash = Get-Sha256 $f; bytes = (Get-Item -LiteralPath $f -Force).Length }",
-                                     timeout_s=600)
-        if not res.ok:
-            raise RemoteError(f"No se pudo calcular el hash remoto: {res.error}")
-        remote_hash = str(res.data["hash"]).upper()
+        if direct:
+            remote_hash = session.backend.sha256(remote_full).upper()  # type: ignore[attr-defined]
+        else:
+            res = session.run_ps(PS_INSIDE_FN + PS_SHA256_FN + f"$root = {ps_str(session.personal_root)}\n"
+                                 + check + "\n[pscustomobject]@{ hash = Get-Sha256 $f; bytes = (Get-Item -LiteralPath $f -Force).Length }",
+                                 timeout_s=600)
+            if not res.ok:
+                raise RemoteError(f"No se pudo calcular el hash remoto: {res.error}")
+            remote_hash = str(res.data["hash"]).upper()
         local_hash = sha256_file(part)
         local_bytes = part.stat().st_size
     except tr.TransferCancelled as e:

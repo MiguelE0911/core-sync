@@ -1,4 +1,7 @@
-"""Las 25 acciones obligatorias del enunciado (para el informe y la matriz)."""
+"""Acciones obligatorias del semestral (para el informe y la matriz).
+
+La acción 15 se eliminó del semestral: se conserva la numeración original (24 acciones).
+"""
 from __future__ import annotations
 
 ACTIONS: dict[int, tuple[str, str]] = {  # número → (nombre, grupo)
@@ -16,7 +19,6 @@ ACTIONS: dict[int, tuple[str, str]] = {  # número → (nombre, grupo)
     12: ("Examinar puertos TCP autorizados", "Red y servicios"),
     13: ("Consultar servicios", "Red y servicios"),
     14: ("Administrar un servicio de práctica", "Red y servicios"),
-    15: ("Diagnosticar, cerrar y restaurar el puerto de práctica", "Red y servicios"),
     16: ("Explorar la carpeta personal", "Archivos"),
     17: ("Crear una subcarpeta", "Archivos"),
     18: ("Enviar un archivo a BOSGAME", "Archivos"),
@@ -28,3 +30,6 @@ ACTIONS: dict[int, tuple[str, str]] = {  # número → (nombre, grupo)
     24: ("Guardar historial y generar el informe", "Historial"),
     25: ("Recuperar un archivo desde una ruta revelada", "Archivos"),
 }
+
+REMOVED = {15: "Diagnosticar, cerrar y restaurar el puerto de práctica"}  # eliminada del semestral
+TOTAL = len(ACTIONS)  # 24
