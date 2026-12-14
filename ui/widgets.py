@@ -4,14 +4,17 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Callable
 
-from PySide6.QtCore import Qt
+import time
+
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QLabel, QPushButton, QTableWidget, QTableWidgetItem, QWidget
 
 from app.session import Session
 from core.result import OpResult
 from core.units import or_na
-from ui import dialogs
-from ui.theme import StatusBadge
+from ui import dialogs, fluent, toast
+from ui.fluent import FluentTable
+from ui.theme import PALETTE, StatusBadge
 from ui.workers import run_async
 
 
@@ -27,14 +30,13 @@ class NumItem(QTableWidgetItem):
         return self.value < other.value if isinstance(other, NumItem) else super().__lt__(other)
 
 
-def make_table(headers: list[str]) -> QTableWidget:
-    t = QTableWidget(0, len(headers))
+def make_table(headers: list[str], empty: str = "Sin datos todavía.", empty_icon: str = "list") -> QTableWidget:
+    t = FluentTable(0, len(headers), empty, empty_icon)
     t.setHorizontalHeaderLabels(headers)
     t.verticalHeader().setVisible(False)
     t.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
     t.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
     t.horizontalHeader().setStretchLastSection(True)
-    t.setAlternatingRowColors(True)
     t.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
     return t
 
@@ -90,9 +92,63 @@ class ConnectedSection(QWidget):
         self.status = StatusBadge()
         self._busy = False
         self._last: tuple | None = None
+        # Botón que lanzó la operación en curso: muestra un anillo de progreso hasta que termina.
+        self._pressed: tuple[QPushButton, float] | None = None
+        self._busy_btn: QPushButton | None = None
+        self._busy_icon = None
+        self._spin = 0
+        self._spin_timer = QTimer(self); self._spin_timer.setInterval(40); self._spin_timer.timeout.connect(self._spin_step)
+        self._hooked: set[int] = set()
         session.connection_changed.connect(self._on_connection)
 
+    # -- botón ocupado -------------------------------------------------------------------
+    def _hook_buttons(self) -> None:
+        for b in self.remote_buttons + self.local_buttons:
+            if id(b) not in self._hooked:
+                self._hooked.add(id(b))
+                b.pressed.connect(lambda b=b: setattr(self, "_pressed", (b, time.monotonic())))
+
+    def _start_busy_button(self) -> None:
+        if not self._pressed or time.monotonic() - self._pressed[1] > 1.5:
+            return
+        b = self._pressed[0]
+        self._pressed = None
+        self._busy_btn, self._busy_icon = b, b.icon()
+        b.setProperty("busy", True)
+        self._spin_step()
+        if fluent.animations_enabled():
+            self._spin_timer.start()
+
+    def _spin_step(self) -> None:
+        if self._busy_btn is not None:
+            self._spin = (self._spin + 30) % 360
+            self._busy_btn.setIcon(fluent.spinner_icon(self._spin, PALETTE["accent"]))
+
+    def _stop_busy_button(self) -> None:
+        self._spin_timer.stop()
+        b, self._busy_btn = self._busy_btn, None
+        if b is not None:
+            b.setProperty("busy", False)
+            b.setIcon(self._busy_icon if self._busy_icon is not None else fluent.QIcon())
+            self._busy_icon = None
+
+    # -- avisos -------------------------------------------------------------------------
+    _QUIET = ("Listar", "Ver ", "Vista previa", "Consultar", "Analizar", "Explorar", "Lectura", "Examinar",
+              "Comprobar", "Sincronizar historial", "Puerto de práctica · 1", "Puerto de práctica · 2", "Puerto de práctica · estado")
+
+    def _notify(self, ops: list[OpResult]) -> None:
+        """Aviso flotante para operaciones que cambian algo y para cualquier error (las consultas no avisan)."""
+        op = next((o for o in ops if o.error), ops[-1])
+        if not op.error and (op.action_name.startswith(self._QUIET) or op.action not in self.MUTATING | {19, 25}):
+            return
+        kind = "error" if op.error else ("ok" if op.verified else "warn")
+        text = op.error or op.message or op.status
+        first = text.split(". ")[0]
+        toast.show(kind, op.action_name, (first if len(first) <= 160 else first[:157] + "…")
+                   + ("" if first == text or len(first) > 160 else "."))
+
     def _on_connection(self, *_args) -> None:
+        self._hook_buttons()
         connected = self.session.connected
         for b in self.remote_buttons:
             guard = self.guards.get(b)
@@ -112,14 +168,20 @@ class ConnectedSection(QWidget):
         self._last = (fn, args, on_done, busy_text, always, on_progress, kwargs)
         self._busy = True
         self.status.set_status("conectando", busy_text)
+        self._start_busy_button()
         self._on_connection()
         run_async(fn, self.session, *args, on_done=lambda r: self._finish(r, on_done, always), on_fail=self._fail,
                   on_progress=on_progress, label=busy_text, **kwargs)
 
     def _finish(self, result, on_done, always: bool = False) -> None:
         self._busy = False
+        self._stop_busy_button()
         self._on_connection()
         ops: list[OpResult] = result if isinstance(result, list) else [result]
+        try:
+            self._notify(ops)
+        except Exception:  # noqa: BLE001 - un aviso nunca debe interrumpir la operación
+            pass
         error = next((o.error for o in ops if o.error), "")
         last = ops[-1]
         key = "error" if error else last.status
@@ -148,6 +210,8 @@ class ConnectedSection(QWidget):
 
     def _fail(self, e: Exception) -> None:
         self._busy = False
+        self._stop_busy_button()
         self.session.timeout_scale = 1.0
         self._on_connection()
         self.status.set_status("error", f"Error: {e}")
+        toast.show("error", "La operación no terminó", str(e))
