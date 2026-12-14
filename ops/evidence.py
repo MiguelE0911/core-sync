@@ -1,7 +1,7 @@
 """Evidencias verificables en <carpeta personal>\\Evidencias.
 
 Cada evidencia es un .txt legible (UTF-8 con BOM, saltos CRLF) que se guarda
-primero en la carpeta local del estudiante y después se sube por SFTP a
+primero en la carpeta local del operador y después se sube por SFTP a
 BOSGAME. Se comprueba con SHA-256 calculado en BOSGAME que el archivo remoto
 sea idéntico.
 Se usa SFTP (y no un literal dentro del script) porque la línea de comandos de
@@ -44,7 +44,7 @@ def save_evidence(session: Session, slug: str, text: str) -> Evidence:
         return ev
 
     s, c = session.config.student, session.config.connection
-    head = (f"CoreSync · Evidencia\r\nEstudiante: {s.full_name} ({s.student_id}) · Grupo {s.group}\r\n"
+    head = (f"CoreSync · Evidencia\r\nOperador: {s.full_name} ({s.student_id}) · Grupo {s.group}\r\n"
             f"Sesión: {session.session_id}\r\nEquipo: {session.remote.computer_name or c.host_name} "
             f"({c.address}:{c.port})\r\nFecha: {ts.isoformat(timespec='seconds')}\r\n{'=' * 60}\r\n")
     body = head + text.replace("\r\n", "\n").replace("\n", "\r\n")

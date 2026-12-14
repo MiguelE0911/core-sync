@@ -1,4 +1,4 @@
-"""Acción 25: recuperar un archivo desde una ruta revelada por el docente.
+"""Acción 25: recuperar un archivo desde una ruta revelada (ruta de origen indicada por el administrador).
 
 Es la única operación que lee fuera de la carpeta personal, y lo hace en solo
 lectura: listar (Get-ChildItem), calcular SHA-256 y descargar por SFTP. Nunca
@@ -30,7 +30,7 @@ def validate_revealed_path(value: str) -> str:
     """Ruta absoluta de Windows (C:\\… o \\\\servidor\\recurso\\…), con espacios permitidos."""
     p = (value or "").strip().strip('"').strip()
     if not p:
-        raise RevealedPathError("Escribe la ruta que entregó el docente.")
+        raise RevealedPathError("Escribe la ruta de origen en BOSGAME.")
     if any(ord(c) < 32 for c in p) or _BAD & set(p):
         raise RevealedPathError('La ruta contiene caracteres no permitidos (< > " | ? * o de control).')
     if not (re.match(r"^[A-Za-z]:\\", p) or re.match(r"^\\\\[^\\]+\\[^\\]+", p)):

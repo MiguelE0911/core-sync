@@ -12,11 +12,11 @@
 | **Distribución** | Ejecutable único `CoreSync-1.0.0-win64.exe` (sin instalación) o código fuente reproducible |
 
 ## Qué es
-CoreSync *sincroniza* al estudiante con el *núcleo* de su equipo de laboratorio: una aplicación de escritorio que monitorea, administra y mantiene el mini PC BOSGAME por la red local. Cada operación se ejecuta realmente en BOSGAME, se comprueba su estado posterior y deja una evidencia que se puede verificar en el propio equipo.
+CoreSync *sincroniza* al operador con el *núcleo* del equipo que administra: una aplicación de escritorio que monitorea, administra y mantiene el mini PC BOSGAME por la red local. Cada operación se ejecuta realmente en BOSGAME, se comprueba su estado posterior y deja una evidencia que se puede verificar en el propio equipo.
 
 ## Público objetivo
-- Estudiantes que deben demostrar tareas de administración remota de Windows en un laboratorio con equipos compartidos.
-- Docentes que necesitan comprobar, con archivos físicos en el equipo, qué hizo cada estudiante y cuándo.
+- Técnicos y operadores de TI que administran equipos Windows remotos y necesitan demostrar cada intervención.
+- Responsables de soporte y auditoría que deben comprobar, con archivos físicos en el equipo, qué se hizo, quién lo hizo y cuándo.
 
 ## Beneficios
 - **Resultados verificables, no mensajes**: diferencia la operación *ejecutada* de la *verificada* (estado del servicio, hash de archivos, puerto en escucha).

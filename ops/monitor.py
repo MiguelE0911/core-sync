@@ -296,7 +296,7 @@ $d = Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$($env:SystemDrive)'"
 
 def live_sample(session: Session) -> OpResult:
     """Lectura silenciosa para el panel en vivo: una sola llamada (CPU, RAM y disco del sistema).
-    NO se registra en el historial: no es una operación del estudiante (las acciones 6, 7 y 8 sí)."""
+    NO se registra en el historial: no es una operación del operador (las acciones 6, 7 y 8 sí)."""
     op = OpResult(6, "Lectura del panel en vivo", params={"intervalo_ms": 500})
     if run_body(session, op, _live_body(500), timeout_s=45):
         op.verified = op.data.get("cpu") is not None

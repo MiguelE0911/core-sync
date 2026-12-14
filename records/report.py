@@ -104,7 +104,7 @@ def build_html(ctx: ReportContext, rows: list[dict], pending: set[str]) -> str:
       f"<meta name='viewport' content='width=device-width, initial-scale=1'>"
       f"<title>Informe CoreSync · {_e(ctx.student_id)}</title><style>{_CSS}</style></head><body>")
     a(f"<header><h1>Informe de operaciones · {_e(ctx.app)}</h1>"
-      f"<p>{_e(ctx.student_name)} · grupo {_e(ctx.student_group)} · identificador <b>{_e(ctx.student_id)}</b></p>"
+      f"<p>Operador: {_e(ctx.student_name)} · grupo {_e(ctx.student_group)} · identificador <b>{_e(ctx.student_id)}</b></p>"
       f"<p>Equipo remoto {_e(ctx.host)} ({_e(ctx.address)}) · alcance: {_e(ctx.scope)} · "
       f"sesión actual <span class='mono'>{_e(ctx.session_id)}</span></p>"
       f"<p>Generado el {ctx.generated_at:%Y-%m-%d %H:%M:%S} ({_e(ctx.generated_at.tzname())})</p></header><main>")

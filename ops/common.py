@@ -37,7 +37,7 @@ def run_sftp(session: Session, op: OpResult, fn: Callable[[], T], command: str) 
     """Lectura por SFTP (listados, manifiestos): no arranca PowerShell. Devuelve None si falló."""
     op.command = op.command or command
     if not session.connected:
-        op.error = "No hay sesión remota activa. Conéctate desde 'Conexión y estudiante'."
+        op.error = "No hay sesión remota activa. Conéctate desde 'Conexión y operador'."
         return None
     try:
         data = fn()

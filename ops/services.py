@@ -77,7 +77,7 @@ def query_services(session: Session) -> OpResult:
     names = list(dict.fromkeys(lab.services_to_query + ([lab.practice_service] if lab.practice_service else [])))
     op = OpResult(13, "Consultar servicios", params={"servicios": names, "fuente": "Get-Service + Win32_Service"})
     if not names:
-        op.error = "No hay servicios definidos. Añádelos en 'Servicios a consultar' (Conexión y estudiante)."
+        op.error = "No hay servicios definidos. Añádelos en 'Servicios a consultar' (Conexión y operador)."
         return session.record(op)
     if run_body(session, op, _query_body([validate_service_name(n) for n in names])):
         rows = as_list(op.data)
@@ -144,7 +144,7 @@ def manage_service(session: Session, action: str) -> OpResult:
     op = OpResult(14, f"{ACTIONS[action][2]} servicio de práctica", params={"servicio": name, "accion": action},
                   destination=name)
     if not name:
-        op.error = "No hay servicio de práctica autorizado. Configúralo en 'Conexión y estudiante'."
+        op.error = "No hay servicio de práctica autorizado. Configúralo en 'Conexión y operador'."
         return session.record(op)
     if run_body(session, op, service_body(name, action), timeout_s=90):
         evaluate_service_result(op, action)

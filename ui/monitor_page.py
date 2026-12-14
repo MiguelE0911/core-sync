@@ -15,6 +15,7 @@ from core.result import OpResult
 from core.units import gib, mib, or_na, pct
 from ops import monitor
 from ui.theme import PALETTE, StatusBadge
+from ui import fluent
 from ui.widgets import ConnectedSection, NumItem, hms, make_table
 from ui.workers import run_async
 
@@ -25,9 +26,9 @@ AUTO_CPU_MS = 5000
 class SystemTab(ConnectedSection):
     def __init__(self, session: Session):
         super().__init__(session)
-        btn = QPushButton("Consultar sistema"); btn.clicked.connect(lambda: self.launch(monitor.system_info, on_done=self.show))
+        btn = fluent.button("Consultar sistema", "refresh", "accent"); btn.clicked.connect(lambda: self.launch(monitor.system_info, on_done=self.show))
         self.remote_buttons.append(btn)
-        self.table = make_table(["Dato", "Valor", "Fuente"])
+        self.table = make_table(["Dato", "Valor", "Fuente"], "Pulsa «Consultar sistema».", "info")
         self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
         top = QHBoxLayout(); top.addWidget(btn); top.addWidget(self.status, 1)
         lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(self.table, 1)
@@ -60,18 +61,18 @@ class CpuRamTab(ConnectedSection):
         # CPU
         self.cpu_value = QLabel("—"); self.cpu_value.setObjectName("bigValue")
         self.cpu_info = QLabel("Sin mediciones."); self.cpu_info.setObjectName("muted"); self.cpu_info.setWordWrap(True)
-        self.btn_cpu = QPushButton("Medir CPU"); self.btn_cpu.clicked.connect(self.measure_cpu)
+        self.btn_cpu = fluent.button("Medir CPU", "cpu", "accent"); self.btn_cpu.clicked.connect(self.measure_cpu)
         self.auto = QCheckBox(f"Medición automática cada {AUTO_CPU_MS // 1000} s (no se registra en el historial)")
         self.auto.toggled.connect(self._toggle_auto)
         self.load_secs = QSpinBox(); self.load_secs.setRange(5, 120); self.load_secs.setValue(20); self.load_secs.setSuffix(" s")
-        self.btn_load = QPushButton("Generar carga de prueba"); self.btn_load.clicked.connect(self.start_load)
-        self.btn_stop_load = QPushButton("Detener carga"); self.btn_stop_load.setProperty("danger", True)
+        self.btn_load = fluent.button("Generar carga de prueba", "flash"); self.btn_load.clicked.connect(self.start_load)
+        self.btn_stop_load = fluent.button("Detener carga", "stop"); self.btn_stop_load.setProperty("danger", True)
         self.btn_stop_load.setToolTip("Termina en BOSGAME los procesos de carga de CoreSync (solo los marcados como carga de prueba).")
         self.btn_stop_load.clicked.connect(self.stop_load)
         self.load_status = StatusBadge(); self.load_status.set_status("no ejecutado", "Sin carga activa")
         self.load_timer = QTimer(self); self.load_timer.setInterval(1000); self.load_timer.timeout.connect(self._load_tick)
         self._load_left = 0
-        self.history = make_table(["Hora (BOSGAME)", "CPU %", "Intervalo", "Tipo"])
+        self.history = make_table(["Hora (BOSGAME)", "CPU %", "Intervalo", "Tipo"], "Pulsa «Medir CPU» para registrar una medición.", "cpu")
         self.history.setMaximumHeight(220)
         g_cpu = QGroupBox("Uso de CPU · fuente: Win32_PerfRawData_PerfOS_Processor (_Total), dos muestras")
         cl = QVBoxLayout(g_cpu)
@@ -83,7 +84,7 @@ class CpuRamTab(ConnectedSection):
         # RAM
         self.ram_bar = QProgressBar(); self.ram_bar.setRange(0, 1000); self.ram_bar.setFormat("—")
         self.l_total, self.l_used, self.l_free, self.l_when = (QLabel("—") for _ in range(4))
-        self.btn_ram = QPushButton("Consultar RAM"); self.btn_ram.clicked.connect(
+        self.btn_ram = fluent.button("Consultar RAM", "memory"); self.btn_ram.clicked.connect(
             lambda: self.launch(monitor.ram_usage, on_done=self.show_ram))
         g_ram = QGroupBox("Memoria RAM · unidades en GiB (1 GiB = 1 073 741 824 bytes)")
         f = QFormLayout(g_ram); f.setVerticalSpacing(8)
@@ -226,10 +227,10 @@ class StorageTab(ConnectedSection):
 
     def __init__(self, session: Session):
         super().__init__(session)
-        btn = QPushButton("Consultar almacenamiento")
+        btn = fluent.button("Consultar almacenamiento", "refresh", "accent")
         btn.clicked.connect(lambda: self.launch(monitor.storage, on_done=self.show))
         self.remote_buttons.append(btn)
-        self.table = make_table(self.HEAD)
+        self.table = make_table(self.HEAD, "Pulsa «Consultar almacenamiento».", "disk")
         note = QLabel("Fuente: Win32_LogicalDisk (unidades fijas). Contraste: Get-Volume en el mismo equipo. "
                       "Unidades en GiB.")
         note.setObjectName("muted")
@@ -267,7 +268,7 @@ class ProcessesTab(ConnectedSection):
     def __init__(self, session: Session):
         super().__init__(session)
         self._procs: list[dict] = []
-        btn = QPushButton("Consultar procesos")
+        btn = fluent.button("Consultar procesos", "refresh", "accent")
         btn.clicked.connect(lambda: self.launch(monitor.processes, on_done=self.show,
                                                 busy_text="Midiendo consumo por proceso…"))
         self.remote_buttons.append(btn)
@@ -276,7 +277,7 @@ class ProcessesTab(ConnectedSection):
         self.only_test = QCheckBox("Solo procesos de prueba")
         self.only_test.toggled.connect(self.apply_filter)
         self.summary = QLabel(); self.summary.setObjectName("muted")
-        self.table = make_table(self.HEAD)
+        self.table = make_table(self.HEAD, "Pulsa «Consultar procesos».", "list")
         self.table.setSortingEnabled(True)
         top = QHBoxLayout(); top.addWidget(btn); top.addWidget(self.filter, 1); top.addWidget(self.only_test)
         lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(self.status); lay.addWidget(self.summary)
@@ -317,8 +318,8 @@ class MonitorPage(QWidget):
     def __init__(self, session: Session):
         super().__init__()
         tabs = QTabWidget()
-        tabs.addTab(SystemTab(session), "Sistema")
-        tabs.addTab(CpuRamTab(session), "CPU y RAM")
-        tabs.addTab(StorageTab(session), "Almacenamiento")
-        tabs.addTab(ProcessesTab(session), "Procesos")
+        tabs.addTab(fluent.scrolled(SystemTab(session)), "Sistema")
+        tabs.addTab(fluent.scrolled(CpuRamTab(session)), "CPU y RAM")
+        tabs.addTab(fluent.scrolled(StorageTab(session)), "Almacenamiento")
+        tabs.addTab(fluent.scrolled(ProcessesTab(session)), "Procesos")
         QVBoxLayout(self).addWidget(tabs)

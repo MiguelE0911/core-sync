@@ -1,7 +1,7 @@
 """Acciones 21 y 22: respaldo con manifiesto y restauración verificada.
 
 Respaldo: Respaldos\\<id>.zip + Respaldos\\<id>.manifest.json, donde
-id = <estudiante>_<AAAAmmdd-HHMMSS>. El manifiesto registra origen, fecha,
+id = <operador>_<AAAAmmdd-HHMMSS>. El manifiesto registra origen, fecha,
 el SHA-256 del zip y, por archivo, ruta relativa, tamaño y SHA-256. Se
 excluyen siempre Respaldos y Restaurados (el respaldo nunca se incluye a sí
 mismo). Se usa System.IO.Compression de .NET en lugar de Compress-Archive:

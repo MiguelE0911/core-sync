@@ -324,7 +324,7 @@ if (-not (Test-Path -LiteralPath {ps_str(root)} -PathType Container)) {{ throw '
 $txt = [IO.File]::ReadAllText($p)
 [pscustomobject]@{{ ruta = $p; contiene_sesion = $txt.Contains({ps_str("Sesión: " + session.session_id)}); bytes = (Get-Item -LiteralPath $p -Force).Length }}
 """
-    op = OpResult(2, "Identificar al estudiante",
+    op = OpResult(2, "Identificar al operador",
                   params={"nombre": s.full_name, "grupo": s.group, "id": s.student_id, "sesion": session.session_id},
                   destination=root + "\\identificacion.txt", command=body.strip())
     run_body(session, op, body)
