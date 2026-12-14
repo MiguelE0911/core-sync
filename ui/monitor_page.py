@@ -108,6 +108,10 @@ class CpuRamTab(ConnectedSection):
         super()._on_connection()
         if not self.session.connected:
             self.auto.setChecked(False)
+            if self._load_running:
+                self._end_load()
+                self.load_status.set_status("advertencia", "Se perdió la sesión: la carga puede seguir activa en "
+                                            "BOSGAME hasta que acabe su tiempo. Reconecta y pulsa «Detener carga».")
         if self._load_running:
             self.btn_load.setEnabled(False)
         # «Detener carga» solo hace falta con una carga activa y NO depende de que otra operación esté en curso.

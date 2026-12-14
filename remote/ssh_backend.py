@@ -51,6 +51,11 @@ class SSHBackend(RemoteBackend):
         self._sftp_lock = threading.Lock()
         self._params: ConnectParams | None = None
         self._run_dir_ready = False
+        # Canal SFTP exclusivo para los .ps1 temporales. paramiko no admite que varios hilos usen un mismo
+        # SFTPClient a la vez (corrompe el canal y tumba la sesión), y los comandos se lanzan en paralelo
+        # (p. ej. carga de CPU + medición automática + detener). Las transferencias usan otro canal.
+        self._script_sftp: paramiko.SFTPClient | None = None
+        self._script_lock = threading.Lock()
 
     # -- huellas -----------------------------------------------------------
     def trust_host_key(self, address: str, port: int, key: paramiko.PKey) -> None:
@@ -119,6 +124,7 @@ class SSHBackend(RemoteBackend):
 
     def close(self) -> None:
         self._run_dir_ready = False
+        self._reset_script_client()
         with self._sftp_lock:
             if self._sftp is not None:
                 try:
@@ -141,18 +147,40 @@ class SSHBackend(RemoteBackend):
         return self._client  # type: ignore[return-value]
 
     # -- comandos ------------------------------------------------------------
+    def _script_client(self) -> paramiko.SFTPClient:
+        if self._script_sftp is None:
+            self._script_sftp = self._require().open_sftp()
+            self._run_dir_ready = False
+        return self._script_sftp
+
+    def _reset_script_client(self) -> None:
+        if self._script_sftp is not None:
+            try:
+                self._script_sftp.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self._script_sftp = None
+
     def _put_script(self, remote_win: str, script: str) -> None:
         """Sube el .ps1 temporal por SFTP (crea la carpeta de ejecución la primera vez)."""
-        sftp = self._sftp_client()
-        if not self._run_dir_ready:
-            for part in ("/C:/ProgramData/CoreSync", "/C:/ProgramData/CoreSync/run"):
+        with self._script_lock:
+            for attempt in (1, 2):
                 try:
-                    sftp.stat(part)
-                except OSError:
-                    sftp.mkdir(part)
-            self._run_dir_ready = True
-        with sftp.open(to_sftp_path(remote_win), "wb") as f:
-            f.write(script_bytes(script))
+                    sftp = self._script_client()
+                    if not self._run_dir_ready:
+                        for part in ("/C:/ProgramData/CoreSync", "/C:/ProgramData/CoreSync/run"):
+                            try:
+                                sftp.stat(part)
+                            except OSError:
+                                sftp.mkdir(part)
+                        self._run_dir_ready = True
+                    with sftp.open(to_sftp_path(remote_win), "wb") as f:
+                        f.write(script_bytes(script))
+                    return
+                except (EOFError, paramiko.SSHException, OSError):
+                    self._reset_script_client()      # canal dañado: se recrea y se reintenta una vez
+                    if attempt == 2 or not self.is_connected():
+                        raise
 
     def _discard_script(self, remote_win: str, kill: bool) -> None:
         """Borra el .ps1 temporal y, tras un timeout, termina el PowerShell que quedó ejecutándolo."""
@@ -164,7 +192,8 @@ class SSHBackend(RemoteBackend):
                                "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
                 b64 = base64.b64encode(kill_script.encode("utf-16-le")).decode("ascii")
                 self._exec_quick("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand " + b64, 45)
-            self._sftp_client().remove(to_sftp_path(remote_win))
+            with self._script_lock:
+                self._script_client().remove(to_sftp_path(remote_win))
         except Exception:  # noqa: BLE001 - es limpieza de mejor esfuerzo
             pass
 
