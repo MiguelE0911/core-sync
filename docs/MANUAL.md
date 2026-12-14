@@ -166,7 +166,7 @@ Autor, versión, propósito, compatibilidad, identidad visual y créditos con li
 | «… requiere una cuenta administradora» | Usuario sin privilegios | Usa una cuenta del grupo Administradores de BOSGAME |
 | «El comando superó N s sin terminar» | BOSGAME lento u ocupado (PowerShell tarda en arrancar) | Pulsa «Reintentar con más tiempo» o sube «Espera de comandos» en Conexión y estudiante |
 | «Se perdió la sesión con BOSGAME» | Red caída, equipo reiniciado o `sshd` detenido | Pulsa «Reconectar» en el banner; usa «Probar conexión» para ver en qué etapa falla |
-| La carga de CPU de prueba no termina o BOSGAME responde lento | Procesos de carga vivos | Pulsa **Detener carga** (Monitoreo → CPU y RAM). Los procesos de carga corren con prioridad baja y se autodetienen al acabar su tiempo. Manual, desde su equipo: `ssh usuario@IP "powershell -NoProfile -Command Get-CimInstance Win32_Process \| Where-Object CommandLine -like '*CoreSyncCarga*' \| ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"` |
+| La carga de CPU de prueba no termina o BOSGAME responde lento | Procesos de carga vivos | Pulsa **Detener carga** (Monitoreo → CPU y RAM). Los procesos de carga corren con prioridad baja y se autodetienen al acabar su tiempo. Si la aplicación no responde, ver «Detener la carga a mano» más abajo |
 | «El PID N ya no existe» (acción 15, opción 4) | El servicio se detuvo o reinició y cambió de PID | Pulsa «Detectar PID» y vuelve a ver la instrucción |
 | Puerto «indeterminado» | El firewall descarta paquetes | No prueba cierre ni apertura; contrástalo con la sesión SSH (columna «Escucha en BOSGAME») |
 | «El puerto volvió a abrirse con el PID …» | El servicio reinicia el proceso | Detén el servicio de práctica (opción 3) |
@@ -187,3 +187,13 @@ Autor, versión, propósito, compatibilidad, identidad visual y créditos con li
 - **Transferencia e integridad**: se mide la transferencia real con el callback de SFTP y se compara SHA-256 en ambos extremos.
 - **Respaldo y restauración**: el respaldo guarda un manifiesto con hashes; la restauración se valida contra él archivo por archivo.
 - **Permisos y elevación**: por SSH una cuenta administradora obtiene un token elevado; una cuenta estándar no puede administrar servicios y CoreSync lo indica.
+
+### Detener la carga a mano
+El shell remoto de OpenSSH en Windows es `cmd.exe`: si el comando lleva `|` hay que enviarlo **codificado**. Desde PowerShell en su equipo:
+
+```powershell
+$c = @'
+Get-CimInstance Win32_Process | Where-Object CommandLine -like '*CoreSyncCarga*' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+'@
+ssh usuario@IP ("powershell -NoProfile -EncodedCommand " + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c)))
+```
