@@ -73,6 +73,7 @@ Opcional, para ensayar casos del enunciado:
   ```powershell
   netsh advfirewall firewall add rule name="ICMP-prueba" protocol=icmpv4:8,any dir=in action=allow
   ```
+  (equivalente en PowerShell: `New-NetFirewallRule -DisplayName "CoreSync ICMPv4 eco" -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow`). Con el ping bloqueado, la acción 11 muestra un veredicto **ámbar** («accesible por TCP y SSH; ping filtrado»); con la regla, **verde**.
 - Usuario sin permisos de administrador: `net user estandar Clave123! /add`.
 
 ## D. Desde la laptop Windows (cliente)
@@ -152,3 +153,15 @@ Contrasta cada resultado con el estado real de la VM (Explorador, `services.msc`
 | «La huella del equipo cambió» | VM recreada con la misma IP: borra esa línea de `%APPDATA%\CoreSync\known_hosts` |
 | «El equipo responde como …» | La VM no se renombró a `BOSGAME` |
 | VM muy lenta o la Mint se congela | Cierra otras aplicaciones, baja a 1 CPU o prueba con 2560 MB |
+
+## H. Tiempos medidos en la VM (2 GB, ajustada)
+| Operación | Antes (PowerShell) | Ahora |
+|---|---|---|
+| Listar carpeta personal (16) | ≈ 2,9 s | 0,3 s (SFTP) |
+| Entrar en una subcarpeta (16) | ≈ 2,9 s | 2,4 s la primera vez (comprobación de enlaces, se guarda 1 min), luego 0,03 s |
+| Lista de respaldos | ≈ 3 s* | 0,07 s |
+| Analizar Temporales (23) | ≈ 3 s* | 0,02 s |
+| Listar ruta revelada (25) | ≈ 3 s* | 0,03 s |
+| Resumen de CPU, RAM y disco (panel) | 3 llamadas, ≈ 9 s | 1 llamada, ≈ 4 s (panel en vivo) |
+
+\* Estimado: cada una arrancaba PowerShell en BOSGAME, cuyo arranque se midió en 2–3 s; la cifra «Ahora» sí se midió.

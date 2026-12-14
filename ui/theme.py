@@ -17,7 +17,7 @@ LIGHT = {
     "disabled_bg": "#94A3B8", "disabled_fg": "#E2E8F0", "spin_hover": "#E2E8F0",
     "scroll": "#CBD5E1", "scroll_hover": "#94A3B8", "banner_bg": "#FEF3C7", "banner_text": "#78350F",
     "busy_bg": "#E2E8F0", "danger_hover": "#DC2626", "console_bg": "#0F172A", "console_fg": "#E2E8F0",
-    "side_muted": "#94A3B8", "arrow": "",
+    "side_muted": "#94A3B8", "arrow": "", "chunk": "#14B8A6", "danger": "#B91C1C", "check_border": "#94A3B8",
 }
 DARK = {
     "navy": "#0B1F33", "navy_2": "#12304D", "teal": "#2DD4BF", "teal_dark": "#5EEAD4",
@@ -28,7 +28,7 @@ DARK = {
     "disabled_bg": "#334155", "disabled_fg": "#64748B", "spin_hover": "#334155",
     "scroll": "#475569", "scroll_hover": "#64748B", "banner_bg": "#422006", "banner_text": "#FDE68A",
     "busy_bg": "#334155", "danger_hover": "#EF4444", "console_bg": "#020617", "console_fg": "#E2E8F0",
-    "side_muted": "#94A3B8", "arrow": "_claro",
+    "side_muted": "#94A3B8", "arrow": "_claro", "chunk": "#0F766E", "danger": "#B91C1C", "check_border": "#64748B",
 }
 PALETTES = {"claro": LIGHT, "oscuro": DARK}
 THEMES = {"claro": "Claro", "oscuro": "Oscuro", "sistema": "Según Windows"}
@@ -75,7 +75,7 @@ QSpinBox::down-arrow, QDoubleSpinBox::down-arrow {{ image: url({_RES}/arrow_down
 QScrollArea#formScroll {{ border: none; background: transparent; }}
 QScrollArea#formScroll > QWidget > QWidget {{ background: transparent; }}
 QProgressBar {{ border: 1px solid {P['border']}; border-radius: 5px; background: {P['input']}; text-align: center; min-height: 20px; }}
-QProgressBar::chunk {{ background: {P['teal']}; border-radius: 4px; }}
+QProgressBar::chunk {{ background: {P['chunk']}; border-radius: 4px; }}
 QLabel#bigValue {{ font-size: 28pt; font-weight: 600; color: {P['teal_dark']}; }}
 QTabWidget::pane {{ border: 1px solid {P['border']}; border-radius: 6px; background: {P['card']}; top: -1px; }}
 QTabBar::tab {{ padding: 8px 16px; border: none; color: {P['muted']}; }}
@@ -114,7 +114,12 @@ QDialog, QMessageBox, QInputDialog, QFileDialog {{ background: {P['card']}; }}
 QMessageBox QLabel, QInputDialog QLabel, QDialog QLabel {{ color: {P['text']}; background: transparent; }}
 QMessageBox QLabel#qt_msgbox_label {{ font-weight: 600; min-width: 380px; }}
 QMessageBox QPushButton, QDialog QPushButton {{ min-width: 88px; }}
-QPushButton[danger="true"] {{ background: {P['error']}; }}
+QPushButton[danger="true"] {{ background: {P['danger']}; color: #FFFFFF; }}
+QPushButton[danger="true"]:disabled {{ background: {P['disabled_bg']}; color: {P['disabled_fg']}; }}
+QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid {P['check_border']}; border-radius: 3px;
+    background: {P['input']}; }}
+QCheckBox::indicator:checked {{ background: {P['button']}; border-color: {P['button']}; image: url({_RES}/check.svg); }}
+QCheckBox::indicator:disabled {{ background: {P['disabled_bg']}; border-color: {P['disabled_bg']}; }}
 QPushButton[danger="true"]:hover {{ background: {P['danger_hover']}; }}
 QToolTip {{ background: {P['navy']}; color: white; border: 1px solid {P['navy_2']}; padding: 4px; }}
 QMenu {{ background: {P['card']}; border: 1px solid {P['border']}; }}

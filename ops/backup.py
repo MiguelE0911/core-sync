@@ -321,10 +321,11 @@ try {{
             op.message += " La restauración NO coincide con el respaldo."
         d["nuevos_en_origen"] = as_list(d.get("nuevos_en_origen"))
         d["cambiados_en_origen"] = as_list(d.get("cambiados_en_origen"))
-        later = [("añadido(s)", d["nuevos_en_origen"]), ("modificado(s)", d["cambiados_en_origen"])]
+        later = [("se añadieron", d["nuevos_en_origen"]), ("se modificaron", d["cambiados_en_origen"])]
         if any(rows for _, rows in later):
-            op.message += (" Aviso: en el origen hay archivos " + " y ".join(
-                f"{len(rows)} {what}" for what, rows in later if rows)
-                + f" después de crear el respaldo ({d.get('creado')}); no están en él: "
-                + ", ".join(r["ruta"] for _, rows in later for r in rows[:5]) + ".")
+            names = [r["ruta"] for _, rows in later for r in rows]
+            op.message += (f" Aviso: después de crear el respaldo ({d.get('creado')}) "
+                           + " y ".join(f"{what} {len(rows)} archivo(s)" for what, rows in later if rows)
+                           + " en el origen; esos cambios no están en el respaldo: " + ", ".join(names[:5])
+                           + (f" y {len(names) - 5} más" if len(names) > 5 else "") + ".")
     return session.record(op)

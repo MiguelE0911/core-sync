@@ -56,7 +56,9 @@ class Header(QWidget):
                               "cada sección. El informe HTML siempre es claro.")
         self.theme.currentIndexChanged.connect(self._theme_changed)
         left = QVBoxLayout(); left.addWidget(self.title); left.addWidget(self.ctx)
-        top_right = QHBoxLayout(); top_right.addStretch(); top_right.addWidget(self.badge); top_right.addWidget(self.theme)
+        self.badge.setMinimumWidth(240)  # su política es Ignored (no estira la ventana): necesita un mínimo
+        self.badge.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        top_right = QHBoxLayout(); top_right.addWidget(self.badge, 1); top_right.addWidget(self.theme)
         right = QVBoxLayout(); right.addLayout(top_right)
         right.addWidget(self.sync, 0, Qt.AlignmentFlag.AlignRight)
         lay = QHBoxLayout(self); lay.setContentsMargins(18, 10, 18, 10)
