@@ -329,3 +329,80 @@ try {{
                            + " en el origen; esos cambios no están en el respaldo: " + ", ".join(names[:5])
                            + (f" y {len(names) - 5} más" if len(names) > 5 else "") + ".")
     return session.record(op)
+
+
+# -- Acción 22 (paso opcional): devolver al origen ------------------------------------
+_RETURN_BODY = r"""
+$bk   = Resolve-Inside $root __BACKUPS__
+$rest = Resolve-Inside $root __RESTORED__
+$src  = Resolve-Inside $rest __SOURCE__
+$id   = __ID__
+$overwrite = __OVERWRITE__
+$man = Join-Path $bk "$id.manifest.json"
+if (-not (Test-Path -LiteralPath $man -PathType Leaf)) { throw "Falta el manifiesto $man." }
+if (-not (Test-Path -LiteralPath $src -PathType Container)) { throw "No existe la restauración $src. Restaura el respaldo primero." }
+$m = [IO.File]::ReadAllText($man) | ConvertFrom-Json
+$orig = Resolve-Inside $root $m.origen
+New-Item -ItemType Directory -Force -Path $orig | Out-Null
+$res = @(foreach ($f in @(@($m.archivos) | Where-Object { $_ })) {
+    $from = Join-Path $src $f.ruta
+    $to = Resolve-Inside $root (Join-Path $orig $f.ruta)
+    $row = [ordered]@{ ruta = $f.ruta; estado = ''; sha_manifiesto = $f.sha256; sha_origen = $null; bytes = $f.bytes; error = $null }
+    try {
+        if (-not (Test-Path -LiteralPath $from -PathType Leaf)) { throw "No está en la restauración ($from)." }
+        if ((Get-Sha256 $from) -ne $f.sha256) { throw "La copia restaurada no coincide con el manifiesto." }
+        $existe = Test-Path -LiteralPath $to -PathType Leaf
+        if ($existe) {
+            $actual = Get-Sha256 $to
+            $row.sha_origen = $actual
+            if ($actual -eq $f.sha256) { $row.estado = 'ya estaba' }
+            elseif (-not $overwrite) { $row.estado = 'conflicto' }
+        }
+        if (-not $row.estado) {
+            New-Item -ItemType Directory -Force -Path ([IO.Path]::GetDirectoryName($to)) | Out-Null
+            Copy-Item -LiteralPath $from -Destination $to -Force
+            $after = Get-Sha256 $to
+            $row.sha_origen = $after
+            if ($after -ne $f.sha256) { throw "Copiado, pero el SHA-256 en el origen no coincide." }
+            $row.estado = if ($existe) { 'sobrescrito' } else { 'devuelto' }
+        }
+    } catch { $row.estado = 'error'; $row.error = $_.Exception.Message }
+    [pscustomobject]$row
+})
+[pscustomobject]@{ respaldo = $id; origen = $orig; restauracion = $src; archivos = $res }
+"""
+
+
+def return_to_origin(session: Session, backup_id: str, restored_dir: str, overwrite: bool = False) -> OpResult:
+    """Copia los archivos de una restauración verificada a su carpeta original (solo los que faltan;
+    los que cambiaron quedan como conflicto salvo overwrite). Nunca borra nada del origen."""
+    op = OpResult(22, "Devolver respaldo al origen",
+                  params={"respaldo": backup_id, "restauracion": restored_dir, "sobrescribir": overwrite})
+    try:
+        validate_backup_id(backup_id)
+        backups = join_inside(session.personal_root, BACKUPS)
+        restored = join_inside(session.personal_root, RESTORED)
+        if not restored_dir.lower().startswith(restored.lower() + "\\"):
+            raise PathValidationError(f"La restauración debe estar dentro de {restored}: {restored_dir}")
+    except PathValidationError as e:
+        op.error = str(e)
+        return session.record(op)
+    op.source = restored_dir
+    body = (_RETURN_BODY.replace("__BACKUPS__", ps_str(backups)).replace("__RESTORED__", ps_str(restored))
+            .replace("__SOURCE__", ps_str(restored_dir)).replace("__ID__", ps_str(backup_id))
+            .replace("__OVERWRITE__", "$true" if overwrite else "$false"))
+    if run_body(session, op, _script(session, body), timeout_s=1800):
+        d = op.data
+        rows = as_list(d.get("archivos"))
+        d["archivos"] = rows
+        op.destination = d.get("origen")
+        counts = {k: sum(1 for r in rows if r["estado"] == k)
+                  for k in ("devuelto", "sobrescrito", "ya estaba", "conflicto", "error")}
+        d["resumen"] = counts
+        op.verified = not counts["error"] and not counts["conflicto"]
+        op.message = (f"Origen {d.get('origen')}: " + ", ".join(f"{v} {k}" for k, v in counts.items() if v)
+                      + (". Nada que devolver." if not rows else ".")
+                      + (" Hay archivos con otro contenido en el origen: no se tocaron (elige si sobrescribirlos)."
+                         if counts["conflicto"] else "")
+                      + " No se borró nada del origen.")
+    return session.record(op)

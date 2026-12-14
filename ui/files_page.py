@@ -295,17 +295,24 @@ class BackupTab(ConnectedSection):
         self.btn_list = QPushButton("Actualizar lista")
         self.btn_contents = QPushButton("Ver contenido")
         self.btn_restore = QPushButton("Restaurar seleccionado en Restaurados")
+        self.btn_return = QPushButton("Devolver al origen")
+        self.btn_return.setToolTip("Copia los archivos de la última restauración verificada a su carpeta original "
+                                   "(solo los que faltan; no borra nada).")
+        self._restored: dict | None = None
         self.btn_preview.clicked.connect(self.preview)
         self.btn_backup.clicked.connect(self.create)
         self.btn_list.clicked.connect(self.refresh)
         self.btn_contents.clicked.connect(self.contents)
         self.btn_restore.clicked.connect(self.restore)
-        self.remote_buttons += [self.btn_preview, self.btn_backup, self.btn_list, self.btn_contents, self.btn_restore]
+        self.btn_return.clicked.connect(lambda: self.return_to_origin())
+        self.remote_buttons += [self.btn_preview, self.btn_backup, self.btn_list, self.btn_contents, self.btn_restore,
+                                self.btn_return]
         self.backups = make_table(["Respaldo", "Creado", "Archivos", "Tamaño zip", "Origen", "Manifiesto"])
         self.result = QLabel(); self.result.setWordWrap(True)
         self.selected = selection_label()
         self.guards[self.btn_restore] = self.guards[self.btn_contents] = \
             lambda: self.backups.currentRow() >= 0 and bool(self.backups.selectedItems())
+        self.guards[self.btn_return] = lambda: bool(self._restored)
         bind_selection(self.backups, self.selected,
                        lambda r: self.backups.item(r, 0).text() if self.backups.item(r, 0) else None,
                        self._on_connection)
@@ -313,13 +320,15 @@ class BackupTab(ConnectedSection):
         self.files = make_table(["Archivo", "Estado", "SHA-256 manifiesto", "SHA-256 restaurado", "Bytes"])
         note = QLabel("El respaldo va a Respaldos\\<id>.zip con su manifiesto (fecha, origen, SHA-256 por archivo). "
                       "Respaldos y Restaurados se excluyen siempre. Usa «Vista previa» para ver qué entrará y "
-                      "«Ver contenido» para ver qué tiene un respaldo ya creado. La restauración va a "
-                      "Restaurados\\<id>, sin tocar los originales, y se compara archivo por archivo con el manifiesto.")
+                      "«Ver contenido» para ver qué tiene un respaldo ya creado. Restaurar crea una copia de verificación en "
+                      "Restaurados\\<id> (sin tocar los originales) y la compara archivo por archivo con el manifiesto; "
+                      "«Devolver al origen» copia después esos archivos a su carpeta original.")
         note.setObjectName("muted"); note.setWordWrap(True)
         top = QHBoxLayout(); top.addWidget(QLabel("Carpeta a respaldar")); top.addWidget(self.folder, 1)
         top.addWidget(self.btn_preview); top.addWidget(self.btn_backup); top.addWidget(self.status, 1)
         mid = QHBoxLayout(); mid.addWidget(QLabel("Respaldos en BOSGAME")); mid.addStretch()
         mid.addWidget(self.btn_list); mid.addWidget(self.btn_contents); mid.addWidget(self.btn_restore)
+        mid.addWidget(self.btn_return)
         lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(note); lay.addLayout(mid)
         lay.addWidget(self.backups, 1); lay.addWidget(self.selected); lay.addWidget(self.result)
         lay.addWidget(self.files_title); lay.addWidget(self.files, 2)
@@ -438,10 +447,58 @@ class BackupTab(ConnectedSection):
         if not bid:
             dialogs.info(self, "Restaurar", "Selecciona un respaldo de la lista.")
             return
-        self.launch(backup.restore_backup, bid, on_done=self._restored, busy_text="Restaurando y comparando…",
+        self.launch(backup.restore_backup, bid, on_done=self._restored_done, busy_text="Restaurando y comparando…",
                     always=True)
 
-    def _restored(self, op: OpResult) -> None:
+    def _restored_done(self, op: OpResult) -> None:
+        d = op.data if isinstance(op.data, dict) else {}
+        self._restored = ({"respaldo": d["respaldo"], "destino": d["destino"], "origen": d.get("originales")}
+                          if op.verified and d.get("destino") else None)
+        self._on_connection()
+        self._show_restore(op)
+        if self._restored:
+            self.result.setText(self.result.text() + f"\nPara recuperar los archivos en {self._restored['origen']}, "
+                                                     "pulsa «Devolver al origen».")
+
+    def return_to_origin(self, overwrite: bool = False) -> None:
+        r = self._restored
+        if not r:
+            return
+        if not overwrite and not dialogs.confirm(
+                self, "Devolver al origen",
+                f"Se copiarán a {r['origen']} los archivos del respaldo {r['respaldo']} que falten allí.",
+                "Los que existan con otro contenido no se tocan (después podrás elegir sobrescribirlos). "
+                "No se borra nada del origen.", accept="Devolver", reject="Cancelar"):
+            return
+        self.launch(backup.return_to_origin, r["respaldo"], r["destino"], overwrite, on_done=self._returned,
+                    busy_text="Devolviendo archivos al origen…", always=True)
+
+    def _returned(self, op: OpResult) -> None:
+        self.result.setText(op.error or op.message)
+        self.result.setStyleSheet(f"color: {PALETTE['ok'] if op.verified else PALETTE['warn'] if not op.error else PALETTE['error']};"
+                                  " font-weight: 600;")
+        rows = (op.data or {}).get("archivos", []) if isinstance(op.data, dict) else []
+        colors = {"devuelto": "ok", "sobrescrito": "ok", "ya estaba": "muted", "conflicto": "warn", "error": "error"}
+        self.files_title.setText(f"Devolver al origen: {(op.data or {}).get('origen', '') if isinstance(op.data, dict) else ''}")
+        self.files.setHorizontalHeaderLabels(["Archivo", "Estado", "SHA-256 manifiesto", "SHA-256 en el origen", "Bytes"])
+        self.files.setRowCount(len(rows))
+        for r, f in enumerate(rows):
+            state = QTableWidgetItem(f["estado"] + (f" · {f['error']}" if f.get("error") else ""))
+            state.setForeground(QColor(PALETTE[colors.get(f["estado"], "muted")]))
+            cells = [QTableWidgetItem(f["ruta"]), state, QTableWidgetItem(f.get("sha_manifiesto") or "—"),
+                     QTableWidgetItem(f.get("sha_origen") or "—"), NumItem(f.get("bytes"))]
+            for c, item in enumerate(cells):
+                self.files.setItem(r, c, item)
+        self.files.resizeColumnsToContents()
+        conflicts = [f["ruta"] for f in rows if f["estado"] == "conflicto"]
+        if conflicts and dialogs.choose(
+                self, "Archivos con otro contenido",
+                f"{len(conflicts)} archivo(s) existen en el origen con un contenido distinto al del respaldo: "
+                + ", ".join(conflicts[:5]) + ("…" if len(conflicts) > 5 else ""),
+                ["Dejarlos como están", "Sobrescribir con el respaldo"], danger=(1,)) == 1:
+            self.return_to_origin(overwrite=True)
+
+    def _show_restore(self, op: OpResult) -> None:
         self.result.setText(op.error or op.message)
         self.result.setStyleSheet(f"color: {PALETTE['ok'] if op.verified else PALETTE['error']}; font-weight: 600;")
         d = op.data if isinstance(op.data, dict) else {}
@@ -572,10 +629,11 @@ class RevealedTab(ConnectedSection):
         self.btn_get = QPushButton("Recuperar seleccionado")
         btn_local = QPushButton("Abrir Recuperados locales"); btn_local.setProperty("flat", True)
         btn_local.clicked.connect(lambda: open_local(session.config.local_path(revealed.RECOVERED)))
-        self.btn_list.clicked.connect(self.list)
-        self.path.returnPressed.connect(self.list)
-        self.btn_up.clicked.connect(self.go_up)
-        self.btn_get.clicked.connect(self.get)
+        # Lambdas sin argumentos: 'clicked' entrega checked=False, que un slot con parámetro opcional tomaría como ruta.
+        self.btn_list.clicked.connect(lambda: self.list_path())
+        self.path.returnPressed.connect(lambda: self.list_path())
+        self.btn_up.clicked.connect(lambda: self.go_up())
+        self.btn_get.clicked.connect(lambda: self.get())
         self.remote_buttons += [self.btn_list, self.btn_up, self.btn_get]
         self.table = make_table(["Nombre", "Tipo", "Tamaño", "Modificado", "Solo lectura"])
         self.table.cellDoubleClicked.connect(self._open_row)
@@ -608,18 +666,18 @@ class RevealedTab(ConnectedSection):
         it = self._items[row]
         return it["ruta"] + ("" if it["tipo"] == "Carpeta" else f" · {size_text(it['bytes'])}")
 
-    def list(self, path: str | None = None) -> None:
+    def list_path(self, path: str | None = None) -> None:
         if path is not None:
             self.path.setText(path)
         self.launch(revealed.list_revealed, self.path.text(), on_done=self._show, always=True)
 
     def go_up(self) -> None:
         if self._parent:
-            self.list(self._parent)
+            self.list_path(self._parent)
 
     def _open_row(self, row: int, _col: int) -> None:
         if 0 <= row < len(self._items) and self._items[row]["tipo"] == "Carpeta":
-            self.list(self._items[row]["ruta"])
+            self.list_path(self._items[row]["ruta"])
 
     def _show(self, op: OpResult) -> None:
         self.info.setText(op.error or op.message)

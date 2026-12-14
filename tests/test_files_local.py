@@ -318,3 +318,32 @@ def test_scan_temp_by_sftp(s):
     op = cleanup.scan_temp(s)
     assert op.verified and op.data["total"] == 13
     assert [f["ruta"] for f in op.data["archivos"]] == ["sub\\a.tmp", "b.tmp"]
+
+
+def test_return_to_origin_after_restore(s):
+    t = root(s) / "Temporales"
+    (t / "borrado.pdf").write_bytes(b"%PDF original")
+    (t / "sub").mkdir()
+    (t / "sub" / "cambia.txt").write_text("v1")
+    op = backup.create_backup(s, "Temporales")
+    bid = op.params["respaldo"]
+    (t / "borrado.pdf").unlink()                      # como la limpieza de Temporales
+    (t / "sub" / "cambia.txt").write_text("v2 local")
+    r = backup.restore_backup(s, bid)
+    assert r.verified, r.error
+    assert not (t / "borrado.pdf").exists()           # restaurar no toca el origen
+    back = backup.return_to_origin(s, bid, r.data["destino"])
+    states = {x["ruta"]: x["estado"] for x in back.data["archivos"]}
+    assert states == {"borrado.pdf": "devuelto", "sub\\cambia.txt": "conflicto"}
+    assert (t / "borrado.pdf").read_bytes() == b"%PDF original"
+    assert (t / "sub" / "cambia.txt").read_text() == "v2 local" and not back.verified
+    again = backup.return_to_origin(s, bid, r.data["destino"], overwrite=True)
+    states = {x["ruta"]: x["estado"] for x in again.data["archivos"]}
+    assert states == {"borrado.pdf": "ya estaba", "sub\\cambia.txt": "sobrescrito"} and again.verified
+    assert (t / "sub" / "cambia.txt").read_text() == "v1"
+    assert Path(r.data["destino"], "borrado.pdf").exists()   # la copia de Restaurados sigue ahí
+
+
+def test_return_to_origin_rejects_outside_restaurados(s):
+    op = backup.return_to_origin(s, "AMartinez_20260101-000000", str(root(s) / "Temporales"))
+    assert op.error and "Restaurados" in op.error
