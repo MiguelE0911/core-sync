@@ -115,6 +115,18 @@ def connectivity(session: Session) -> OpResult:
     op.message = ". ".join(parts) + "."
     if not op.verified:
         op.message += " Ningún método obtuvo respuesta: revisa IP, red y firewall."
+    if icmp_ok and (tcp_ok or ssh_ok):
+        data["veredicto"] = ("ok", "BOSGAME accesible por todos los métodos.")
+    elif tcp_ok or ssh_ok:
+        data["veredicto"] = ("warn", "BOSGAME accesible: " + " y ".join(
+            x for x, ok in ((f"TCP {c.port}", tcp_ok), ("SSH", ssh_ok)) if ok)
+            + " responden. El ping (ICMP) no responde: lo filtra el firewall de BOSGAME; no es una falla de conexión.")
+    elif icmp_ok:
+        data["veredicto"] = ("warn", f"BOSGAME responde al ping, pero el puerto {c.port} no acepta conexiones: "
+                                     "revisa que el servicio SSH esté iniciado.")
+    else:
+        data["veredicto"] = ("error", "Sin respuesta por ningún método. No significa necesariamente que BOSGAME esté "
+                                      "apagado: revisa IP, red, cable y firewall.")
     return session.record(op)
 
 

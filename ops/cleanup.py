@@ -11,9 +11,10 @@ from __future__ import annotations
 from app.session import Session
 from core.paths import PathValidationError, join_inside
 from core.result import OpResult
+from remote.backend import RemoteError
 from remote.ps import PS_INSIDE_FN, as_list, ps_str, ps_str_array
-from ops.common import run_body
-from ops.files import split_rel
+from ops.common import run_body, run_sftp, walk
+from ops.files import known_links, split_rel
 
 TEMP = "Temporales"
 
@@ -26,29 +27,27 @@ def _temp_root(session: Session) -> str:
 
 
 def scan_temp(session: Session) -> OpResult:
-    op = OpResult(23, "Analizar temporales", params={"carpeta": TEMP})
+    """Acción 23 (análisis) por SFTP: recorrer Temporales no arranca PowerShell."""
+    op = OpResult(23, "Analizar temporales", params={"carpeta": TEMP, "fuente": "SFTP"})
     try:
         base = _temp_root(session)
     except PathValidationError as e:
         op.error = str(e)
         return session.record(op)
     op.source = base
-    body = PS_INSIDE_FN + _SIZE + f"""
-$root = {ps_str(session.personal_root)}
-$base = Resolve-Inside $root {ps_str(base)}
-if (-not (Test-Path -LiteralPath $base -PathType Container)) {{ throw "No existe la carpeta Temporales ($base). Ejecuta 'Preparar carpeta personal'." }}
-$prefix = $base.TrimEnd('\\') + '\\'
-$files = @(Get-ChildItem -LiteralPath $base -Recurse -File -Force | Sort-Object Length -Descending | ForEach-Object {{
-    [pscustomobject]@{{ ruta = $_.FullName.Substring($prefix.Length); bytes = $_.Length
-                       modificado = $_.LastWriteTime.ToString('o'); solo_lectura = $_.IsReadOnly }}
-}})
-[pscustomobject]@{{ carpeta = $base; archivos = $files; total = (Get-FolderBytes $base) }}
-"""
-    if run_body(session, op, body):
-        d = op.data
-        d["archivos"] = as_list(d.get("archivos"))
+
+    def read():
+        if session.backend.stat(base) is None:
+            raise RemoteError(f"No existe la carpeta Temporales ({base}). Ejecuta 'Preparar carpeta personal'.")
+        return walk(session, base, tuple(known_links(session)))
+
+    files = run_sftp(session, op, read, f"[SFTP] recorrer {base}")
+    if files is not None:
+        rows = sorted(({"ruta": r, "bytes": e.bytes or 0, "modificado": e.modified, "solo_lectura": e.read_only}
+                       for r, e in files), key=lambda x: -x["bytes"])
+        op.data = {"carpeta": base, "archivos": rows, "total": sum(x["bytes"] for x in rows)}
         op.verified = True
-        op.message = f"{len(d['archivos'])} candidato(s) en Temporales, {d['total']} bytes en total."
+        op.message = f"{len(rows)} candidato(s) en Temporales, {op.data['total']} bytes en total."
     return session.record(op)
 
 

@@ -16,6 +16,7 @@ import ntpath
 import os
 import re
 import threading
+import time
 from dataclasses import asdict
 from pathlib import Path
 from typing import Callable
@@ -27,7 +28,7 @@ from core.paths import PathValidationError, join_inside, validate_name
 from core.result import OpResult
 from remote.backend import RemoteError, RemoteTimeout
 from remote.ps import PS_INSIDE_FN, as_list, ps_int, ps_str
-from ops.common import run_body
+from ops.common import run_body, run_sftp
 
 DOWNLOADS = "Descargas"
 PART = ".part"
@@ -54,6 +55,47 @@ def relative(session: Session, full: str) -> str:
     return full[len(root):].lstrip("\\") if full.lower().startswith(root.lower()) else full
 
 
+# -- Enlaces (junctions/simbólicos) -------------------------------------------------
+# El SFTP de Windows no distingue una junction de una carpeta normal, así que los enlaces de la carpeta
+# personal se averiguan con PowerShell (sin seguirlos) y se guardan un minuto. Un listado por SFTP nunca
+# entra en una carpeta que sea, o esté dentro de, un enlace: podría apuntar fuera de la carpeta personal.
+LINK_TTL_S = 60.0
+_LINKS: dict[tuple[int, str], tuple[float, frozenset[str]]] = {}
+_LINKS_BODY = """
+$stack = New-Object System.Collections.Stack; $stack.Push($root)
+$links = New-Object System.Collections.ArrayList
+while ($stack.Count) {
+    $d = $stack.Pop()
+    try { $subs = [IO.Directory]::GetDirectories($d) } catch { continue }
+    foreach ($x in $subs) {
+        if ([IO.File]::GetAttributes($x) -band [IO.FileAttributes]::ReparsePoint) { [void]$links.Add($x) } else { $stack.Push($x) }
+    }
+}
+@($links)
+"""
+
+
+def known_links(session: Session, refresh: bool = False) -> frozenset[str]:
+    """Rutas (en minúsculas) de los enlaces que hay dentro de la carpeta personal."""
+    root = session.personal_root
+    key = (id(session), root.lower())
+    hit = _LINKS.get(key)
+    if hit and not refresh and time.monotonic() - hit[0] < LINK_TTL_S:
+        return hit[1]
+    res = session.run_ps(f"$root = {ps_str(root)}\n" + _LINKS_BODY, timeout_s=60)
+    if not res.ok:
+        raise RemoteError(f"No se pudieron comprobar los enlaces de la carpeta personal: {res.error}")
+    links = frozenset(str(x).rstrip("\\").lower() for x in as_list(res.data) if x)
+    _LINKS[key] = (time.monotonic(), links)
+    return links
+
+
+def link_in_path(path: str, links: frozenset[str]) -> str | None:
+    """Devuelve el enlace que contiene a path (o path mismo), si lo hay."""
+    low = path.rstrip("\\").lower()
+    return next((l for l in links if low == l or low.startswith(l + "\\")), None)
+
+
 def unique_local(folder: Path, name: str) -> Path:
     """No sobrescribe nada local: 'a.txt' → 'a (1).txt' si ya existe (o su .part)."""
     stem, ext = os.path.splitext(name)
@@ -74,38 +116,35 @@ def _fail_path(op: OpResult, session: Session, e: Exception) -> OpResult:
 
 # -- Acción 16 ------------------------------------------------------------------
 def list_folder(session: Session, rel: str = "") -> OpResult:
-    op = OpResult(16, "Explorar carpeta personal", params={"carpeta": rel or "(raíz)"})
+    """Acción 16 por SFTP: listar no arranca PowerShell (en BOSGAME lento pasa de segundos a milisegundos)."""
+    op = OpResult(16, "Explorar carpeta personal", params={"carpeta": rel or "(raíz)", "fuente": "SFTP"})
     try:
         path = remote_path(session, rel)
     except PathValidationError as e:
         return _fail_path(op, session, e)
     op.source = path
-    body = _script(session, f"""
-$f = Resolve-Inside $root {ps_str(path)}
-if (-not (Test-Path -LiteralPath $f -PathType Container)) {{ throw "La carpeta no existe: $f" }}
-$items = @(Get-ChildItem -LiteralPath $f -Force | Sort-Object @{{ e = {{ -not $_.PSIsContainer }} }}, Name | ForEach-Object {{
-    $dir = $_.PSIsContainer
-    $link = [bool]($_.Attributes -band [IO.FileAttributes]::ReparsePoint)
-    $size = if (-not $dir) {{ $_.Length }} elseif (-not $link) {{
-        (Get-ChildItem -LiteralPath $_.FullName -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
-    }} else {{ $null }}
-    [pscustomobject]@{{
-        nombre = $_.Name; tipo = if ($dir) {{ 'Carpeta' }} else {{ 'Archivo' }}; tamano = $size
-        modificado = $_.LastWriteTime.ToString('o'); enlace = $link
-    }}
-}})
-[pscustomobject]@{{ ruta = $f; elementos = $items }}
-""")
-    if run_body(session, op, body):
-        d = op.data or {}
-        items = as_list(d.get("elementos"))
-        for it in items:
-            if it.get("tamano") is None and it["tipo"] == "Carpeta" and not it.get("enlace"):
-                it["tamano"] = 0  # carpeta vacía: Measure-Object devuelve null
-        op.data = {"ruta": d.get("ruta"), "relativa": relative(session, d.get("ruta") or path), "elementos": items}
-        op.verified = (d.get("ruta") or "").lower() == path.lower()
+
+    def read():
+        links = known_links(session) if rel.strip("\\/ ") else _LINKS.get((id(session), session.personal_root.lower()),
+                                                                          (0, frozenset()))[1]
+        hit = link_in_path(path, links)
+        if hit:
+            raise RemoteError(f"'{relative(session, hit)}' es un enlace (junction o simbólico): podría apuntar fuera "
+                              "de la carpeta personal y no se abre.")
+        found = session.backend.listdir(path)
+        for e in found:
+            e.is_link = e.is_link or e.path.rstrip("\\").lower() in links
+        return found
+
+    entries = run_sftp(session, op, read, f"[SFTP] listar {path} (enlaces comprobados con PowerShell)")
+    if entries is not None:
+        entries.sort(key=lambda e: (not e.is_dir, e.name.casefold()))
+        items = [{"nombre": e.name, "tipo": "Carpeta" if e.is_dir else "Archivo", "tamano": e.bytes,
+                  "modificado": e.modified, "enlace": e.is_link, "solo_lectura": e.read_only} for e in entries]
+        op.data = {"ruta": path, "relativa": relative(session, path), "elementos": items}
+        op.verified = True
         dirs = sum(1 for i in items if i["tipo"] == "Carpeta")
-        op.message = f"{len(items) - dirs} archivo(s) y {dirs} carpeta(s) en {d.get('ruta')}."
+        op.message = f"{len(items) - dirs} archivo(s) y {dirs} carpeta(s) en {path}."
     return session.record(op)
 
 

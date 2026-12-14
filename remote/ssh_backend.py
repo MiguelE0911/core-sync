@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import socket
+import stat as statmod
 import threading
 import time
 import uuid
@@ -12,7 +13,7 @@ from pathlib import Path
 import paramiko
 
 from remote.backend import (
-    ConnectParams, ProgressCallback, RemoteBackend, RemoteError, RemoteTimeout, UnknownHostKey,
+    ConnectParams, Entry, ProgressCallback, RemoteBackend, RemoteError, RemoteTimeout, UnknownHostKey,
 )
 from remote.ps import RUN_DIR, PSResult, script_bytes, script_command, wrap
 
@@ -56,6 +57,9 @@ class SSHBackend(RemoteBackend):
         # (p. ej. carga de CPU + medición automática + detener). Las transferencias usan otro canal.
         self._script_sftp: paramiko.SFTPClient | None = None
         self._script_lock = threading.Lock()
+        # Tercer canal, solo para listados y lecturas pequeñas: no espera a transferencias largas ni a scripts.
+        self._meta_sftp: paramiko.SFTPClient | None = None
+        self._meta_lock = threading.Lock()
 
     # -- huellas -----------------------------------------------------------
     def trust_host_key(self, address: str, port: int, key: paramiko.PKey) -> None:
@@ -125,6 +129,8 @@ class SSHBackend(RemoteBackend):
     def close(self) -> None:
         self._run_dir_ready = False
         self._reset_script_client()
+        with self._meta_lock:
+            self._reset_meta_client()
         with self._sftp_lock:
             if self._sftp is not None:
                 try:
@@ -276,3 +282,75 @@ class SSHBackend(RemoteBackend):
 
     def rename(self, remote_src: str, remote_dst: str) -> None:
         self._sftp_client().posix_rename(to_sftp_path(remote_src), to_sftp_path(remote_dst))
+
+    # -- metadatos (canal propio) ------------------------------------------------
+    def _reset_meta_client(self) -> None:
+        if self._meta_sftp is not None:
+            try:
+                self._meta_sftp.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self._meta_sftp = None
+
+    def _meta(self, fn):
+        """Ejecuta fn(sftp) en el canal de metadatos; si el canal se dañó, lo recrea y reintenta una vez."""
+        with self._meta_lock:
+            for attempt in (1, 2):
+                try:
+                    if self._meta_sftp is None:
+                        self._meta_sftp = self._require().open_sftp()
+                    return fn(self._meta_sftp)
+                except (FileNotFoundError, PermissionError):
+                    raise
+                except (EOFError, paramiko.SSHException) as e:
+                    self._reset_meta_client()
+                    if attempt == 2 or not self.is_connected():
+                        raise RemoteError(f"Se perdió la sesión remota: {e}", "Vuelve a conectar.") from e
+                except OSError:
+                    raise
+
+    @staticmethod
+    def _entry(parent: str, a: paramiko.SFTPAttributes, name: str | None = None) -> Entry:
+        is_dir = statmod.S_ISDIR(a.st_mode or 0)
+        name = name if name is not None else a.filename
+        return Entry(name=name, path=parent.rstrip("\\") + "\\" + name if parent else name, is_dir=is_dir,
+                     bytes=None if is_dir else int(a.st_size or 0), modified=Entry.iso(a.st_mtime),
+                     read_only=not bool((a.st_mode or 0) & statmod.S_IWUSR),
+                     is_link=statmod.S_ISLNK(a.st_mode or 0))
+
+    def listdir(self, path: str) -> list[Entry]:
+        if path.startswith("\\\\"):
+            raise RemoteError("Las rutas de red (\\\\servidor\\…) no se pueden listar por SFTP.")
+        try:
+            attrs = self._meta(lambda s: s.listdir_attr(to_sftp_path(path)))
+        except FileNotFoundError as e:
+            raise RemoteError(f"La ruta no existe en BOSGAME: '{path}'.", "Revisa espacios, tildes y la unidad.") from e
+        except PermissionError as e:
+            raise RemoteError(f"Sin permiso para listar '{path}' con el usuario remoto.") from e
+        except OSError as e:
+            raise RemoteError(f"No se pudo listar '{path}': {e}") from e
+        return [self._entry(path, a) for a in attrs if a.filename not in (".", "..")]
+
+    def stat(self, path: str) -> Entry | None:
+        try:
+            a = self._meta(lambda s: s.stat(to_sftp_path(path)))
+        except FileNotFoundError:
+            return None
+        except PermissionError as e:
+            raise RemoteError(f"Sin permiso para consultar '{path}'.") from e
+        except OSError as e:
+            raise RemoteError(f"No se pudo consultar '{path}': {e}") from e
+        parent, _, name = path.rstrip("\\").rpartition("\\")
+        return self._entry(parent, a, name or path)
+
+    def read_text(self, path: str, max_bytes: int = 4_000_000) -> str:
+        def read(s: paramiko.SFTPClient) -> bytes:
+            with s.open(to_sftp_path(path), "rb") as f:
+                return f.read(max_bytes)
+        try:
+            raw = self._meta(read)
+        except FileNotFoundError as e:
+            raise RemoteError(f"No existe '{path}'.") from e
+        except OSError as e:
+            raise RemoteError(f"No se pudo leer '{path}': {e}") from e
+        return raw.decode("utf-8-sig", errors="replace")

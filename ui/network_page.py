@@ -93,10 +93,15 @@ class ConnectivityTab(ConnectedSection):
         f.addRow("Sesión SSH", self.l_ssh)
         self.table = make_table(["Eco", "Resultado", "Tiempo (ms)", "TTL"])
         note = QLabel("Las pruebas se hacen desde este equipo (cliente) hacia BOSGAME y no requieren sesión SSH. "
-                      "Un ping sin respuesta no demuestra que BOSGAME esté apagado: el firewall puede filtrar ICMP.")
+                      "Un ping sin respuesta no demuestra que BOSGAME esté apagado: Windows bloquea ICMP por defecto. "
+                      "Para permitirlo, en BOSGAME (PowerShell como administrador): New-NetFirewallRule -DisplayName "
+                      "\"CoreSync ICMPv4 eco\" -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow")
         note.setObjectName("muted"); note.setWordWrap(True)
+        note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.verdict = QLabel(); self.verdict.setWordWrap(True); self.verdict.setObjectName("verdict")
+        self.verdict.setVisible(False)
         top = QHBoxLayout(); top.addWidget(btn); top.addWidget(self.target); top.addWidget(self.status, 1)
-        lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(note); lay.addWidget(g)
+        lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(self.verdict); lay.addWidget(note); lay.addWidget(g)
         lay.addWidget(QLabel("Ecos ICMP")); lay.addWidget(self.table, 1)
         session.config_changed.connect(self._update_target)
         self._update_target()
@@ -106,16 +111,30 @@ class ConnectivityTab(ConnectedSection):
         c = self.session.config.connection
         self.target.setText(f"Destino: {c.address or '(sin configurar)'}")
 
+    @staticmethod
+    def _paint(label: QLabel, key: str) -> None:
+        label.setStyleSheet(f"color: {PALETTE[key]};")
+
     def show(self, op: OpResult) -> None:
         d = op.data
+        key, text = d.get("veredicto") or ("info", "")
+        self.verdict.setText(("✔ " if key == "ok" else "⚠ " if key == "warn" else "✖ ") + text)
+        self.verdict.setStyleSheet(f"color: {PALETTE[key]}; font-weight: 600; padding: 6px 2px;")
+        self.verdict.setVisible(bool(text))
         i = d["icmp"]
+        self._paint(self.l_icmp, "ok" if i["recibidos"] else "warn")
+        self._paint(self.l_tcp, "ok" if d["tcp"]["state"] == "aceptado" else "error")
+        if d["ssh"]:
+            self._paint(self.l_ssh, "ok" if d["ssh"]["ok"] else "error")
+        else:
+            self.l_ssh.setStyleSheet("")
         if i["recibidos"]:
             self.l_icmp.setText(f"{i['recibidos']}/{i['enviados']} respuestas de {i['direccion']} · mín {i['min_ms']} "
                                 f"/ media {i['media_ms']} / máx {i['max_ms']} ms · pérdida {i['perdida_pct']} %\n"
                                 f"Método: {i['metodo']}")
         else:
-            self.l_icmp.setText(f"Sin respuesta ({i['error'] or 'ningún eco respondido'}). Puede estar filtrado; "
-                                f"no implica que el equipo esté apagado.\nMétodo: {i['metodo']}")
+            self.l_icmp.setText(f"Filtrado o sin respuesta ({i['error'] or 'ningún eco respondido'}). Windows bloquea "
+                                f"el ping por defecto; no implica que el equipo esté apagado.\nMétodo: {i['metodo']}")
         t = d["tcp"]
         self.l_tcp.setText(f"{STATE_TEXT[t['state']]} · puerto {t['port']} en {t['ms']} ms · {t['detail']}\n"
                            f"Método: {t['metodo']}")
@@ -128,7 +147,7 @@ class ConnectivityTab(ConnectedSection):
         reps = i["respuestas"]
         self.table.setRowCount(len(reps))
         for r, rep in enumerate(reps):
-            status = QTableWidgetItem(("✔ " if rep["ok"] else "✖ ") + rep["status"])
+            status = QTableWidgetItem(("✔ " if rep["ok"] else "— filtrado · ") + rep["status"])
             status.setForeground(QColor(PALETTE["ok"] if rep["ok"] else PALETTE["warn"]))
             self.table.setItem(r, 0, NumItem(rep["seq"]))
             self.table.setItem(r, 1, status)

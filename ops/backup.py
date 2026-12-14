@@ -14,15 +14,17 @@ por archivo con el manifiesto: coincide / difiere / falta / extra.
 """
 from __future__ import annotations
 
+import json
 import re
 
 from app.session import Session
 from core.integrity import PS_SHA256_FN
 from core.paths import PathValidationError, join_inside
 from core.result import OpResult, now_local
+from remote.backend import RemoteError
 from remote.ps import PS_INSIDE_FN, as_list, ps_str
-from ops.common import run_body
-from ops.files import remote_path, split_rel
+from ops.common import run_body, run_sftp, walk
+from ops.files import known_links, remote_path, split_rel
 
 BACKUPS = "Respaldos"
 RESTORED = "Restaurados"
@@ -127,32 +129,99 @@ $malos = @($entries | Where-Object {{ $inZip[$_.ruta] -ne $_.bytes }} | ForEach-
 
 
 def list_backups(session: Session) -> OpResult:
+    """Respaldos de BOSGAME leídos por SFTP (lista de Respaldos + cada manifiesto). Consulta auxiliar: no se registra."""
     op = OpResult(22, "Listar respaldos")
     try:
         dest = join_inside(session.personal_root, BACKUPS)
     except PathValidationError as e:
         op.error = str(e)
         return op.finish()
-    body = _script(session, f"""
-$dest = Resolve-Inside $root {ps_str(dest)}
-if (-not (Test-Path -LiteralPath $dest -PathType Container)) {{ return @() }}
-@(Get-ChildItem -LiteralPath $dest -Filter '*.zip' -File | Sort-Object Name -Descending | ForEach-Object {{
-    $id = $_.BaseName
-    $man = Join-Path $dest "$id.manifest.json"
-    $m = $null
-    if (Test-Path -LiteralPath $man) {{ try {{ $m = [IO.File]::ReadAllText($man) | ConvertFrom-Json }} catch {{ }} }}
-    [pscustomobject]@{{
-        respaldo = $id; zip_bytes = $_.Length; creado = if ($m) {{ $m.creado }} else {{ $_.LastWriteTime.ToString('o') }}
-        manifiesto = [bool]$m; archivos = if ($m) {{ $m.total_archivos }} else {{ $null }}
-        origen = if ($m) {{ $m.origen }} else {{ $null }}
-    }}
-}})
-""")
-    if run_body(session, op, body):
-        op.data = as_list(op.data)
+
+    def read() -> list[dict]:
+        if session.backend.stat(dest) is None:
+            return []
+        out = []
+        for e in session.backend.listdir(dest):
+            if e.is_dir or not e.name.lower().endswith(".zip"):
+                continue
+            bid = e.name[:-4]
+            m = _read_manifest(session, dest, bid)
+            out.append({"respaldo": bid, "zip_bytes": e.bytes, "creado": (m or {}).get("creado") or e.modified,
+                        "manifiesto": bool(m), "archivos": (m or {}).get("total_archivos"),
+                        "origen": (m or {}).get("origen")})
+        return sorted(out, key=lambda b: b["respaldo"], reverse=True)
+
+    data = run_sftp(session, op, read, f"[SFTP] listar {dest} y leer *.manifest.json")
+    if data is not None:
+        op.data = data
         op.verified = True
-        op.message = f"{len(op.data)} respaldo(s) en {dest}."
+        op.message = f"{len(data)} respaldo(s) en {dest}."
     return op.finish()  # consulta auxiliar de la interfaz: no se registra en el historial
+
+
+def _read_manifest(session: Session, dest: str, backup_id: str) -> dict | None:
+    try:
+        return json.loads(session.backend.read_text(join_inside(dest, f"{backup_id}.manifest.json")))
+    except (RemoteError, ValueError, PathValidationError):
+        return None
+
+
+def backup_contents(session: Session, backup_id: str) -> OpResult:
+    """Archivos que contiene un respaldo, según su manifiesto (SFTP). Consulta auxiliar: no se registra."""
+    op = OpResult(22, "Ver contenido del respaldo", params={"respaldo": backup_id})
+    try:
+        validate_backup_id(backup_id)
+        dest = join_inside(session.personal_root, BACKUPS)
+    except PathValidationError as e:
+        op.error = str(e)
+        return op.finish()
+    m = run_sftp(session, op, lambda: _read_manifest(session, dest, backup_id),
+                 f"[SFTP] leer {dest}\\{backup_id}.manifest.json")
+    if op.executed:
+        if not m:
+            op.error = f"El respaldo {backup_id} no tiene un manifiesto legible."
+        else:
+            m["archivos"] = as_list(m.get("archivos"))
+            op.data = m
+            op.verified = True
+            op.message = (f"{backup_id}: {len(m['archivos'])} archivo(s), creado {m.get('creado')}, "
+                          f"origen {m.get('origen')}.")
+    return op.finish()
+
+
+def backup_folders(session: Session) -> list[str]:
+    """Subcarpetas de la carpeta personal que se pueden respaldar (SFTP). Sin Respaldos ni Restaurados."""
+    excluded = {e.lower() for e in EXCLUDED}
+    return sorted((e.name for e in session.backend.listdir(session.personal_root)
+                   if e.is_dir and not e.is_link and e.name.lower() not in excluded), key=str.casefold)
+
+
+def preview_backup(session: Session, folder_rel: str = "") -> OpResult:
+    """Qué incluiría un respaldo ahora mismo (SFTP, sin hashes). Consulta auxiliar: no se registra."""
+    op = OpResult(21, "Vista previa del respaldo", params={"carpeta": folder_rel or "(carpeta personal completa)"})
+    try:
+        src = remote_path(session, folder_rel)
+        parts = split_rel(folder_rel)
+        if parts and parts[0].lower() in (e.lower() for e in EXCLUDED):
+            raise PathValidationError(f"No se puede respaldar {folder_rel}: Respaldos y Restaurados se excluyen siempre.")
+        skip = tuple(join_inside(session.personal_root, e) for e in EXCLUDED)
+    except PathValidationError as e:
+        op.error = str(e)
+        return op.finish()
+
+    def read():
+        if session.backend.stat(src) is None:
+            raise RemoteError(f"La carpeta a respaldar no existe: {src}")
+        return walk(session, src, skip + tuple(known_links(session)))
+
+    files = run_sftp(session, op, read, f"[SFTP] recorrer {src} (sin Respaldos ni Restaurados)")
+    if files is not None:
+        rows = sorted(({"ruta": r, "bytes": e.bytes or 0, "modificado": e.modified} for r, e in files),
+                      key=lambda x: x["ruta"].casefold())
+        op.data = {"origen": src, "archivos": rows, "bytes": sum(x["bytes"] for x in rows)}
+        op.verified = True
+        op.message = f"Se incluirán {len(rows)} archivo(s) de {src}."
+    return op.finish()
 
 
 # -- Acción 22 ------------------------------------------------------------------
@@ -208,9 +277,31 @@ $extra = @(Get-ChildItem -LiteralPath $dest -Recurse -File -Force | Where-Object
     ForEach-Object {{ [pscustomobject]@{{ ruta = $_.FullName.Substring($prefix.Length); estado = 'extra'; sha_manifiesto = $null
                                          sha_restaurado = (Get-Sha256 $_.FullName); bytes = $_.Length }} }})
 $vacias = @(@($m.carpetas_vacias) | Where-Object {{ $_ }} | Where-Object {{ -not (Test-Path -LiteralPath (Join-Path $dest $_) -PathType Container) }})
+# Contraste con el origen ACTUAL: qué se añadió o cambió después de crear el respaldo (no forma parte de él).
+$nuevos = New-Object System.Collections.ArrayList; $cambiados = New-Object System.Collections.ArrayList
+try {{
+    if ($m.origen -and (Test-Path -LiteralPath $m.origen -PathType Container)) {{
+        $orig = Resolve-Inside $root $m.origen
+        $oprefix = $orig.TrimEnd('\\') + '\\'
+        $excl = @(@($m.excluidas) | Where-Object {{ $_ }})
+        $porRuta = @{{}}
+        foreach ($f in @(@($m.archivos) | Where-Object {{ $_ }})) {{ $porRuta[$f.ruta.ToLower()] = $f }}
+        foreach ($f in @(Get-ChildItem -LiteralPath $orig -Recurse -File -Force -ErrorAction SilentlyContinue)) {{
+            $skip = $false
+            foreach ($e in $excl) {{ if ($f.FullName.StartsWith($e, [StringComparison]::OrdinalIgnoreCase)) {{ $skip = $true; break }} }}
+            if ($skip) {{ continue }}
+            $rel = $f.FullName.Substring($oprefix.Length)
+            $prev = $porRuta[$rel.ToLower()]
+            $row = [pscustomobject]@{{ ruta = $rel; bytes = $f.Length; modificado = $f.LastWriteTime.ToString('o') }}
+            if (-not $prev) {{ [void]$nuevos.Add($row) }}
+            elseif ($prev.bytes -ne $f.Length -or $prev.modificado -ne $row.modificado) {{ [void]$cambiados.Add($row) }}
+        }}
+    }}
+}} catch {{ }}
 [pscustomobject]@{{
-    respaldo = $id; destino = $dest; zip_sha256 = $zipHash; originales = $m.origen
+    respaldo = $id; destino = $dest; zip_sha256 = $zipHash; originales = $m.origen; creado = $m.creado
     archivos = @($res + $extra); carpetas_faltantes = $vacias; esperados = @($m.archivos).Count
+    nuevos_en_origen = @($nuevos); cambiados_en_origen = @($cambiados)
 }}
 """)
     if run_body(session, op, body, timeout_s=1800):
@@ -228,4 +319,12 @@ $vacias = @(@($m.carpetas_vacias) | Where-Object {{ $_ }} | Where-Object {{ -not
                       + ". Los originales no se modificaron.")
         if not op.verified:
             op.message += " La restauración NO coincide con el respaldo."
+        d["nuevos_en_origen"] = as_list(d.get("nuevos_en_origen"))
+        d["cambiados_en_origen"] = as_list(d.get("cambiados_en_origen"))
+        later = [("añadido(s)", d["nuevos_en_origen"]), ("modificado(s)", d["cambiados_en_origen"])]
+        if any(rows for _, rows in later):
+            op.message += (" Aviso: en el origen hay archivos " + " y ".join(
+                f"{len(rows)} {what}" for what, rows in later if rows)
+                + f" después de crear el respaldo ({d.get('creado')}); no están en él: "
+                + ", ".join(r["ruta"] for _, rows in later for r in rows[:5]) + ".")
     return session.record(op)

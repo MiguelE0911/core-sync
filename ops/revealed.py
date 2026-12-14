@@ -15,7 +15,7 @@ from core.integrity import PS_SHA256_FN
 from core.result import OpResult
 from remote.backend import RemoteError
 from remote.ps import as_list, ps_str
-from ops.common import run_body
+from ops.common import run_body, run_sftp
 from ops.files import Progress, download_to
 
 RECOVERED = "Recuperados"
@@ -57,34 +57,83 @@ function Get-Revealed([string]$p) {
 """
 
 
+def revealed_root(p: str) -> str:
+    """Raíz que no se puede rebasar al subir: 'C:\\' o '\\\\servidor\\recurso'."""
+    if p.startswith("\\\\"):
+        parts = p[2:].split("\\")
+        return "\\\\" + "\\".join(parts[:2])
+    return p[:3]
+
+
+def parent_revealed(p: str) -> str | None:
+    """Carpeta superior dentro de la misma unidad o recurso compartido; None si ya es la raíz."""
+    p = validate_revealed_path(p)
+    root = revealed_root(p)
+    cur = p.rstrip("\\")
+    if cur.lower() == root.rstrip("\\").lower():
+        return None
+    up = cur.rsplit("\\", 1)[0]
+    return root if len(up) < len(root.rstrip("\\")) or up.lower() == root.rstrip("\\").lower() else up
+
+
 def list_revealed(session: Session, path: str) -> OpResult:
+    """Lista carpetas y archivos de la ruta revelada (solo lectura). Por SFTP; las rutas UNC, con PowerShell."""
     op = OpResult(25, "Listar ruta revelada", params={"ruta": path})
     try:
         p = validate_revealed_path(path)
     except RevealedPathError as e:
         op.error = str(e)
         return session.record(op)
+    if len(p) == 2 and p[1] == ":":
+        p += "\\"
     op.source = p
+    if p.startswith("\\\\"):
+        _list_with_powershell(session, op, p)
+    else:
+        def read():
+            item = session.backend.stat(p)
+            if item is None:
+                raise RemoteError(f"La ruta no existe en BOSGAME: '{p}'. Revisa espacios, tildes y la unidad.")
+            if not item.is_dir:
+                item.path = p
+                return "Archivo", [item]
+            return "Carpeta", session.backend.listdir(p)
+
+        got = run_sftp(session, op, read, f"[SFTP] listar {p} (solo lectura)")
+        if got is not None:
+            kind, entries = got
+            op.data = {"ruta": p, "tipo": kind, "elementos": [
+                {"nombre": e.name, "ruta": e.path, "tipo": "Carpeta" if e.is_dir else "Archivo", "bytes": e.bytes,
+                 "modificado": e.modified, "solo_lectura": e.read_only} for e in entries]}
+    if op.executed and isinstance(op.data, dict):
+        d = op.data
+        d["elementos"] = sorted(as_list(d.get("elementos")),
+                                key=lambda x: (x["tipo"] != "Carpeta", x["nombre"].casefold()))
+        d["archivos"] = [x for x in d["elementos"] if x["tipo"] == "Archivo"]
+        d["superior"] = parent_revealed(d["ruta"]) if d["tipo"] == "Carpeta" else None
+        dirs = len(d["elementos"]) - len(d["archivos"])
+        op.verified = True
+        op.message = (f"{d['tipo']} {d['ruta']}: {dirs} carpeta(s) y {len(d['archivos'])} archivo(s)."
+                      + ("" if d["elementos"] else " Está vacía."))
+    return session.record(op)
+
+
+def _list_with_powershell(session: Session, op: OpResult, p: str) -> None:
     body = _ACCESS + f"""
 $p = {ps_str(p)}
 $item = Get-Revealed $p
 try {{
-    $files = if ($item.PSIsContainer) {{ @(Get-ChildItem -LiteralPath $item.FullName -File -Force -ErrorAction Stop) }} else {{ @($item) }}
+    $items = if ($item.PSIsContainer) {{ @(Get-ChildItem -LiteralPath $item.FullName -Force -ErrorAction Stop) }} else {{ @($item) }}
 }} catch {{ throw "Sin permiso para listar '$p': $($_.Exception.Message)" }}
 [pscustomobject]@{{
     ruta = $item.FullName; tipo = if ($item.PSIsContainer) {{ 'Carpeta' }} else {{ 'Archivo' }}
-    archivos = @($files | Sort-Object Name | ForEach-Object {{
-        [pscustomobject]@{{ nombre = $_.Name; ruta = $_.FullName; bytes = $_.Length
-                           modificado = $_.LastWriteTime.ToString('o'); solo_lectura = $_.IsReadOnly }} }})
+    elementos = @($items | ForEach-Object {{
+        [pscustomobject]@{{ nombre = $_.Name; ruta = $_.FullName; tipo = if ($_.PSIsContainer) {{ 'Carpeta' }} else {{ 'Archivo' }}
+                           bytes = if ($_.PSIsContainer) {{ $null }} else {{ $_.Length }}
+                           modificado = $_.LastWriteTime.ToString('o'); solo_lectura = [bool]$_.IsReadOnly }} }})
 }}
 """
-    if run_body(session, op, body):
-        d = op.data
-        d["archivos"] = as_list(d.get("archivos"))
-        op.verified = True
-        op.message = (f"{d['tipo']} {d['ruta']}: {len(d['archivos'])} archivo(s)."
-                      + ("" if d["archivos"] else " No contiene archivos (solo se listan archivos, no subcarpetas)."))
-    return session.record(op)
+    run_body(session, op, body)
 
 
 def download_revealed(session: Session, file_path: str, progress: Progress | None = None,
