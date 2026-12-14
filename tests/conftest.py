@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
 from remote.backend import RemoteBackend
-from remote.ps import PSResult, bootstrap_command, encode_payload, wrap
+from remote.ps import PSResult, script_bytes, script_command, wrap
 
 
 class LocalPSBackend(RemoteBackend):
@@ -30,8 +32,10 @@ class LocalPSBackend(RemoteBackend):
 
     def run_ps(self, body: str, timeout_s: float = 60.0) -> PSResult:
         t0 = time.perf_counter()
-        p = subprocess.run(bootstrap_command(), input=encode_payload(wrap(body)), capture_output=True,
-                           timeout=timeout_s, shell=False)
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "cs_prueba.ps1"
+            f.write_bytes(script_bytes(wrap(body)))
+            p = subprocess.run(script_command(str(f)), capture_output=True, timeout=timeout_s, shell=False)
         return PSResult.parse(body, p.returncode, p.stdout.decode("utf-8", "replace"),
                               p.stderr.decode("utf-8", "replace"), time.perf_counter() - t0)
 

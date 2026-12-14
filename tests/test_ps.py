@@ -2,7 +2,7 @@ import base64
 
 import pytest
 
-from remote.ps import PSResult, as_list, bootstrap_command, encode_payload, ps_int, ps_str, wrap
+from remote.ps import PSResult, as_list, ps_int, ps_str, script_bytes, script_command, wrap
 from remote.ssh_backend import decode_stderr
 
 TRICKY = ["simple", "con 'comilla'", "tipográfica ’ ‘", "$(Remove-Item C:\\)", "; Stop-Computer", "`n backtick",
@@ -26,19 +26,15 @@ def test_ps_int_rejects_non_int():
         ps_int(True)
 
 
-def test_bootstrap_is_short_and_constant():
-    cmd = bootstrap_command()
-    assert len(cmd) < 600  # muy por debajo del límite de 8191 caracteres de cmd.exe
-    assert cmd == bootstrap_command()
-    b64 = cmd.rsplit(" ", 1)[1]
-    assert "ReadToEnd" in base64.b64decode(b64).decode("utf-16-le")
+def test_command_is_short_and_independent_of_script_size():
+    cmd = script_command(r"C:\ProgramData\CoreSync\run\cs_0123456789abcdef0123456789abcdef.ps1")
+    assert len(cmd) < 300 and cmd.endswith('.ps1"') and "-File" in cmd  # lejos de los 8191 de cmd.exe
 
 
-def test_payload_is_ascii_base64_of_utf8():
-    script = "'ñandú ÁÉÍÓÚ ’'"
-    payload = encode_payload(script)
-    assert payload.isascii()
-    assert base64.b64decode(payload).decode("utf-8") == script
+def test_script_bytes_has_bom_crlf_and_utf8():
+    raw = script_bytes("'ñandú'\n'x'")
+    assert raw.startswith(b"\xef\xbb\xbf") and b"\r\n" in raw
+    assert raw[3:].decode("utf-8") == "'ñandú'\r\n'x'"
 
 
 def test_decode_stderr_falls_back_to_oem():

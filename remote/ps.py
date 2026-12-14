@@ -2,9 +2,10 @@
 
 - Los parámetros se insertan como literales de comilla simple escapados
   (`ps_str`), nunca concatenando texto del usuario sin escapar.
-- El script completo se envía por stdin (UTF-8 en base64) a un arranque corto:
+- El script completo se sube por SFTP a un .ps1 temporal y se ejecuta con -File:
   evita problemas de comillas con cmd.exe (shell por defecto de OpenSSH en
-  Windows) y su límite de 8191 caracteres por línea de comandos.
+  Windows), su límite de 8191 caracteres por línea de comandos y los cuelgues
+  del sshd de Windows con entradas grandes por stdin.
 - El script se envuelve para devolver siempre JSON: {ok, data} o {ok, error}.
 """
 from __future__ import annotations
@@ -86,27 +87,22 @@ def wrap(body: str) -> str:
     return _WRAPPER.format(body=indented)
 
 
-# Arranque fijo y corto: lee el script (base64, ASCII) desde la entrada estándar y lo ejecuta.
-# El shell por defecto de OpenSSH en Windows es cmd.exe, que limita la línea de comandos a
-# 8191 caracteres; con -EncodedCommand (UTF-16 + base64) los scripts largos no cabían.
-_STUB = (
-    "$b=[Console]::In.ReadToEnd();"
-    "& ([scriptblock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b))))"
-)
+RUN_DIR = r"C:\ProgramData\CoreSync\run"   # carpeta remota de scripts temporales (se borran al terminar)
 
 
-def bootstrap_command() -> str:
-    """Línea de comando (corta y constante) que ejecuta el script recibido por stdin."""
-    b64 = base64.b64encode(_STUB.encode("utf-16-le")).decode("ascii")
-    return (
-        "powershell.exe -NoLogo -NoProfile -NonInteractive "
-        "-ExecutionPolicy Bypass -EncodedCommand " + b64
-    )
+def script_command(path: str) -> str:
+    """Línea de comando corta y constante en longitud: ejecuta un .ps1 ya subido a BOSGAME.
+
+    El script NO viaja en la línea de comandos (cmd.exe limita a 8191 caracteres) ni por stdin
+    (el sshd de Windows deja colgadas las entradas de más de ~4 KB): se sube por SFTP y se ejecuta con -File.
+    """
+    return ("powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass "
+            f'-File "{path}"')
 
 
-def encode_payload(script: str) -> bytes:
-    """Script completo para enviar por stdin: UTF-8 en base64, solo ASCII (sin problemas de consola)."""
-    return base64.b64encode(script.encode("utf-8"))
+def script_bytes(script: str) -> bytes:
+    """Contenido del .ps1: UTF-8 con BOM para que Windows PowerShell 5.1 lea bien tildes y ñ."""
+    return b"\xef\xbb\xbf" + script.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
 
 
 @dataclass

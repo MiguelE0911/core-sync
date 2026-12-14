@@ -6,6 +6,7 @@ import hashlib
 import socket
 import threading
 import time
+import uuid
 from pathlib import Path
 
 import paramiko
@@ -13,7 +14,7 @@ import paramiko
 from remote.backend import (
     ConnectParams, ProgressCallback, RemoteBackend, RemoteError, RemoteTimeout, UnknownHostKey,
 )
-from remote.ps import PSResult, bootstrap_command, encode_payload, wrap
+from remote.ps import RUN_DIR, PSResult, script_bytes, script_command, wrap
 
 
 def to_sftp_path(win_path: str) -> str:
@@ -49,6 +50,7 @@ class SSHBackend(RemoteBackend):
         self._sftp: paramiko.SFTPClient | None = None
         self._sftp_lock = threading.Lock()
         self._params: ConnectParams | None = None
+        self._run_dir_ready = False
 
     # -- huellas -----------------------------------------------------------
     def trust_host_key(self, address: str, port: int, key: paramiko.PKey) -> None:
@@ -116,6 +118,7 @@ class SSHBackend(RemoteBackend):
         self._params = params
 
     def close(self) -> None:
+        self._run_dir_ready = False
         with self._sftp_lock:
             if self._sftp is not None:
                 try:
@@ -138,22 +141,60 @@ class SSHBackend(RemoteBackend):
         return self._client  # type: ignore[return-value]
 
     # -- comandos ------------------------------------------------------------
+    def _put_script(self, remote_win: str, script: str) -> None:
+        """Sube el .ps1 temporal por SFTP (crea la carpeta de ejecución la primera vez)."""
+        sftp = self._sftp_client()
+        if not self._run_dir_ready:
+            for part in ("/C:/ProgramData/CoreSync", "/C:/ProgramData/CoreSync/run"):
+                try:
+                    sftp.stat(part)
+                except OSError:
+                    sftp.mkdir(part)
+            self._run_dir_ready = True
+        with sftp.open(to_sftp_path(remote_win), "wb") as f:
+            f.write(script_bytes(script))
+
+    def _discard_script(self, remote_win: str, kill: bool) -> None:
+        """Borra el .ps1 temporal y, tras un timeout, termina el PowerShell que quedó ejecutándolo."""
+        try:
+            if kill and self.is_connected():
+                name = remote_win.rsplit("\\", 1)[-1]
+                kill_script = ("Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | "
+                               f"Where-Object {{ $_.CommandLine -like '*{name}*' }} | "
+                               "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }")
+                b64 = base64.b64encode(kill_script.encode("utf-16-le")).decode("ascii")
+                self._exec_quick("powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand " + b64, 45)
+            self._sftp_client().remove(to_sftp_path(remote_win))
+        except Exception:  # noqa: BLE001 - es limpieza de mejor esfuerzo
+            pass
+
+    def _exec_quick(self, cmd: str, timeout_s: float) -> None:
+        chan = self._require().get_transport().open_session()  # type: ignore[union-attr]
+        try:
+            chan.settimeout(timeout_s)
+            chan.exec_command(cmd)
+            chan.recv_exit_status()
+        finally:
+            chan.close()
+
     def run_ps(self, body: str, timeout_s: float = 60.0) -> PSResult:
-        """Ejecuta el script por stdin con un plazo TOTAL (no por lectura)."""
+        """Sube el script y lo ejecuta con un plazo TOTAL (no por lectura)."""
         client = self._require()
-        payload = encode_payload(wrap(body))
+        remote_win = rf"{RUN_DIR}\cs_{uuid.uuid4().hex}.ps1"
         t0 = time.perf_counter()
         deadline = t0 + timeout_s
         chan = None
+        timed_out = False
         try:
+            self._put_script(remote_win, wrap(body))
             chan = client.get_transport().open_session()  # type: ignore[union-attr]
-            chan.exec_command(bootstrap_command())
-            chan.sendall(payload)
+            chan.exec_command(script_command(remote_win))
             chan.shutdown_write()
             out, err = bytearray(), bytearray()
             while True:
                 remaining = deadline - time.perf_counter()
                 if remaining <= 0:
+                    timed_out = True
                     raise RemoteTimeout(timeout_s)
                 chan.settimeout(min(remaining, 0.5))
                 try:
@@ -176,6 +217,7 @@ class SSHBackend(RemoteBackend):
         except RemoteTimeout:
             raise
         except (socket.timeout, TimeoutError) as e:
+            timed_out = True
             raise RemoteTimeout(timeout_s) from e
         except (paramiko.SSHException, OSError, EOFError) as e:
             raise RemoteError(f"Se perdió la sesión remota: {e}", "Vuelve a conectar.") from e
@@ -185,6 +227,7 @@ class SSHBackend(RemoteBackend):
                     chan.close()
                 except Exception:  # noqa: BLE001 - cerrar nunca debe ocultar el error original
                     pass
+            self._discard_script(remote_win, kill=timed_out)
         return PSResult.parse(body, code, out.decode("utf-8", errors="replace"), decode_stderr(bytes(err)),
                               time.perf_counter() - t0)
 
