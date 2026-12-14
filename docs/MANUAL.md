@@ -60,18 +60,24 @@ Get-NetFirewallRule -Name *OpenSSH* | Select Name, Enabled
 
 ![Conexión y estudiante](capturas/02_conexion.png)
 
-1. **Conexión y estudiante** (acción 1): escribe el nombre esperado del equipo (`BOSGAME`), la IP, el puerto SSH, el usuario y la contraseña. Marca «Guardar contraseña…» si quieres que se guarde en el **Administrador de credenciales de Windows**; nunca se guarda en archivos.
-2. Completa los **parámetros del laboratorio** que entrega el docente: carpeta base, rango TCP autorizado, servicio y puerto de práctica, servicios a consultar. Nada de esto está fijado en el código.
+Al abrir CoreSync aparece una **pantalla de inicio** con el logo mientras se prepara la ventana.
+
+1. **Conexión y estudiante** (acción 1): la pantalla está organizada en tarjetas. En **Equipo remoto** y **Credenciales** escribe el nombre esperado (`BOSGAME`), la IP, el puerto SSH, el usuario y la contraseña (el icono del ojo la muestra u oculta). Marca «Guardar contraseña…» si quieres que se guarde en el **Administrador de credenciales de Windows**; nunca se guarda en archivos. Los campos se **validan mientras escribes**: un dato inválido se marca en rojo con la explicación debajo, y «Guardar» y «Conectar» se desactivan hasta corregirlo.
+2. Completa los **parámetros del laboratorio** que entrega el docente (tarjeta plegable): carpeta base, rango TCP autorizado, servicio y puerto de práctica, servicios a consultar. Los tiempos de espera están en **Avanzado**. Nada de esto está fijado en el código.
 3. Completa **Estudiante** (nombre, grupo, identificador). La carpeta personal será `<carpeta base>\<identificador>`.
 4. **Guardar configuración** → queda registrada como acción 1 (se relee y se comprueba).
 5. **Probar conexión** (opcional, acción 3): comprueba por etapas dirección, puerto TCP, SSH y huella, usuario y contraseña, PowerShell remoto (nombre del equipo y privilegios) y carpeta base, **sin abrir sesión** y con los datos del formulario aunque no estén guardados. Cada etapa indica qué corregir.
 6. **Conectar** (acción 3). La primera vez se muestra la huella SHA-256 del servidor: compárala con la de BOSGAME antes de aceptarla. Si el equipo responde con otro nombre, CoreSync lo advierte.
 7. **Preparar carpeta personal** (acción 4) y **Registrar identificación** (acción 2) → crea `Archivos, Respaldos, Restaurados, Evidencias, Informes, Temporales`, `actividad.csv` e `identificacion.txt`.
 
-La cabecera muestra siempre estudiante, equipo, IP, sesión y estado de conexión antes de cualquier operación.
+Los botones **Conectar**, **Probar conexión** y **Guardar** están en la barra fija de abajo; el resultado de cada operación queda en el registro **Actividad** (clic en una entrada para ver el detalle).
+
+La cabecera muestra siempre estudiante, equipo, IP, sesión, estado de conexión y si el historial de BOSGAME está al día. En la parte inferior de la navegación está el equipo actual y el botón de **tema** (Claro, Oscuro o Según Windows; el informe HTML siempre es claro). CoreSync usa el estilo de Windows 11 y el **color de acento de Windows**.
 
 **Avisos y esperas**
-- Mientras una consulta u operación está en curso, una **barra de carga** bajo la cabecera muestra qué se hace y cuántos segundos lleva.
+- Mientras una consulta u operación está en curso, una **barra de carga** bajo la cabecera muestra qué se hace y cuántos segundos lleva, y el botón que la lanzó muestra un **anillo de progreso**.
+- Las operaciones que cambian algo (enviar, copiar, respaldar, restaurar, limpiar, administrar el servicio, informes…) y todos los errores muestran un **aviso flotante** arriba a la derecha. Los de éxito se cierran solos; los de error se quedan hasta cerrarlos. Las consultas solo actualizan el estado de su sección.
+- Las tablas vacías indican qué botón pulsar para llenarlas.
 - **Espera de comandos** (Conexión y estudiante): tiempo mínimo que CoreSync espera la respuesta de cada comando en BOSGAME (60 s por defecto). Si se agota, aparece un aviso con **«Reintentar con más tiempo»** (duplica la espera). En operaciones que modifican BOSGAME, el aviso recuerda comprobar el estado antes de repetir.
 - Si la sesión se cae, aparece un **banner** «Se perdió la sesión con BOSGAME» con el botón **Reconectar**; las operaciones pendientes de sincronizar no se pierden.
 
@@ -82,11 +88,12 @@ Los estados combinan símbolo, texto y color: **✔ Verificado** (ejecutada y co
 ### 5.1 Panel principal
 ![Panel principal](capturas/01_panel.png)
 
-Estado de BOSGAME (equipo, dirección, usuario y si es administrador, sistema, PowerShell), resumen de CPU, RAM y disco del sistema y las operaciones de la sesión.
+- **Tarjeta de conexión**: estado de BOSGAME (equipo, dirección, usuario y si es administrador, sistema, PowerShell) con los botones **Conectar/Desconectar** y **Probar conexión**.
+- **Recursos**: medidores circulares de CPU, RAM y disco del sistema (cambian de color al pasar del 70 % y del 90 %) y la tendencia de la CPU.
+- **Accesos rápidos** a archivos, respaldos, puerto de práctica e historial, y la **actividad** de la sesión.
 
-- **Actualizar automáticamente cada N s** (activado, 15 s por defecto): lecturas en vivo de CPU, RAM y disco en una sola llamada, con la tendencia de la CPU. Son lecturas silenciosas: **no se registran** en el historial y se pausan sin conexión o con otra sección a la vista.
+- **En vivo cada N s** (activado, 15 s por defecto): lecturas en vivo de CPU, RAM y disco en una sola llamada, con la tendencia de la CPU. Son lecturas silenciosas: **no se registran** en el historial y se pausan sin conexión o con otra sección a la vista.
 - **Actualizar resumen** sí registra las acciones 6, 7 y 8.
-- En la cabecera: el **tema** (Claro, Oscuro o Según Windows; el informe HTML siempre es claro) y el estado del **historial en BOSGAME** («al día» o «N pendientes»).
 
 ### 5.2 Monitoreo (acciones 5–9)
 ![CPU y RAM](capturas/03_monitoreo_cpu_ram.png)
@@ -144,9 +151,10 @@ Para ensayar: en BOSGAME, como administrador, `.\servicio_practica.ps1 -Accion I
 ![Historial](capturas/08_historial.png)
 
 - Cada operación se guarda en `Documentos\CoreSync\Historial\actividad.csv` con un `op_id` único, sin contraseñas, diferenciando *ejecutada* y *verificada*.
-- **Sincronizar con BOSGAME** añade a `actividad.csv` de la carpeta personal solo las filas que faltan (por `op_id`): nunca se duplica. Sin conexión las filas quedan **pendientes** y se suben al reconectar.
+- La tabla se filtra con los **chips** (Todos, Verificado, Ejecutado, Error, Pendiente de subir) y con la búsqueda. Al seleccionar una fila, el **panel de detalle** muestra la operación completa (horas con zona, ejecutada/verificada, parámetros, origen, destino, mensaje, error y evidencia) con botones para copiar el `op_id` o el detalle y abrir la evidencia local.
+- **Sincronizar** añade a `actividad.csv` de la carpeta personal solo las filas que faltan (por `op_id`): nunca se duplica. Sin conexión las filas quedan **pendientes** y se suben al reconectar.
 - **Sincronización automática**: unos segundos después de cada operación, CoreSync sube sola lo pendiente (mismo mecanismo, sin duplicar y sin registrar filas propias). La cabecera indica si el historial de BOSGAME está al día.
-- **Guardar historial y generar informe** crea un informe HTML (resumen, matriz de las 25 acciones, errores, evidencias y operaciones) en local y en `Informes` de BOSGAME, verificado con SHA-256.
+- **Generar informe** guarda el historial y crea un informe HTML (resumen, matriz de las 25 acciones, errores, evidencias y operaciones) en local y en `Informes` de BOSGAME, verificado con SHA-256.
 
 ### 5.7 Acerca de
 ![Acerca de](capturas/09_acerca_de.png)

@@ -2,7 +2,7 @@
 
 Cómo usar esta matriz:
 - Las columnas **Resultado obtenido**, **Evidencia** y **Estado** se rellenan durante la prueba contra **BOSGAME**. El valor inicial es «Pendiente».
-- El informe HTML (Historial e informes → «Guardar historial y generar informe») genera automáticamente una matriz de estado por acción a partir del historial real, con la última evidencia de cada una. Sirve de apoyo para completar esta tabla.
+- El informe HTML (Historial e informes → «Generar informe») genera automáticamente una matriz de estado por acción a partir del historial real, con la última evidencia de cada una. Sirve de apoyo para completar esta tabla.
 - Verifica siempre el **estado real del destino** (Explorador, `services.msc`, `netstat -ano`, `Get-FileHash`), no solo el mensaje de la aplicación.
 - La columna **Prueba automática** indica qué prueba de `tests/` cubre la lógica con las mismas plantillas PowerShell, ejecutadas contra el equipo local.
 

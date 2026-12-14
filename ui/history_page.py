@@ -9,7 +9,7 @@ import json
 from PySide6.QtCore import QUrl, Qt
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
-    QComboBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSplitter, QTableWidgetItem,
+    QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSplitter, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -73,12 +73,16 @@ class HistoryPage(ConnectedSection):
 
         self.table = make_table([label for _, label in self.COLS], "No hay operaciones que coincidan con el filtro.", "history")
         self.table.itemSelectionChanged.connect(self._show_detail)
+        hh = self.table.horizontalHeader()
+        hh.setStretchLastSection(False)
+        for c in range(len(self.COLS)):
+            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Stretch if c == 2 else QHeaderView.ResizeMode.ResizeToContents)
         self._shown: list[dict] = []
         self._last_report: Path | None = None
 
         # Panel de detalle.
         self.detail = fluent.Card("Detalle de la operación", "Selecciona una fila para ver todos sus datos.", "info")
-        self.detail.setMinimumWidth(340)
+        self.detail.setMinimumWidth(320)
         self.d_labels: dict[str, QLabel] = {}
         form = QFormLayout(); form.setVerticalSpacing(6); form.setHorizontalSpacing(12)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
@@ -104,13 +108,14 @@ class HistoryPage(ConnectedSection):
         self.detail.add(form); self.detail.add(acts)
         self._current: dict | None = None
         self._set_detail(None)
-        detail_scroll = fluent.scrolled(self.detail); detail_scroll.setMinimumWidth(360)
+        detail_scroll = fluent.scrolled(self.detail); detail_scroll.setMinimumWidth(340)
+        detail_scroll.setMaximumWidth(460)
 
         split = QSplitter(Qt.Orientation.Horizontal)
         left = QWidget(); ll = QVBoxLayout(left); ll.setContentsMargins(0, 0, 0, 0); ll.addWidget(self.table, 1)
         ll.addWidget(self.legend)
         split.addWidget(left); split.addWidget(detail_scroll)
-        split.setStretchFactor(0, 3); split.setStretchFactor(1, 2); split.setChildrenCollapsible(False)
+        split.setStretchFactor(0, 4); split.setStretchFactor(1, 1); split.setChildrenCollapsible(False)
 
         top = QHBoxLayout(); top.setSpacing(8)
         top.addWidget(self.btn_sync); top.addWidget(fluent.label("Informe:", "muted")); top.addWidget(self.scope)
@@ -180,7 +185,6 @@ class HistoryPage(ConnectedSection):
                     item = QTableWidgetItem(r.get(key, ""))
                 self.table.setItem(i, c, item)
         self.table.blockSignals(False)
-        self.table.resizeColumnsToContents()
         if select >= 0:
             self.table.selectRow(select)
         elif keep:
