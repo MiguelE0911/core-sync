@@ -40,7 +40,7 @@ def test_list_and_create_subfolder(s):
     op = files.list_folder(s)
     assert op.verified, op.error
     names = {i["nombre"]: i for i in op.data["elementos"]}
-    assert names["Archivos"]["tipo"] == "Carpeta" and names["Archivos"]["tamano"] == 4
+    assert names["Archivos"]["tipo"] == "Carpeta" and names["Archivos"]["tamano"] is None  # SFTP: sin suma recursiva
 
     op = files.create_subfolder(s, "Archivos", "Nueva carpeta")
     assert op.verified and not op.data["existia"]
@@ -220,3 +220,130 @@ def test_revealed_path(s, tmp_path):
     assert missing.error and "no existe" in missing.error
     for bad in ("relativa\\x", "C:\\a*b", ""):
         assert revealed.list_revealed(s, bad).error
+
+
+def test_revealed_hidden_system_file(s, tmp_path):
+    """desktop.ini (oculto + sistema) debe poder recuperarse: la verificación usa -Force."""
+    folder = tmp_path / "Programas"
+    folder.mkdir()
+    f = folder / "desktop.ini"
+    f.write_text("[.ShellClassInfo]")
+    subprocess.run(["attrib", "+h", "+s", str(f)], check=True, capture_output=True)
+    rec = revealed.download_revealed(s, str(f))
+    assert rec.verified, rec.error
+    assert (Path(rec.destination)).read_text() == "[.ShellClassInfo]"
+
+
+def test_backup_script_exceeds_old_cmd_limit(s):
+    """El respaldo fallaba con 'línea de comandos demasiado larga' (UTF-16+base64 > 8191)."""
+    import base64
+    from remote.ps import wrap
+    sizes = []
+    original = s.backend.run_ps
+
+    def spy(body, timeout_s=60.0):
+        sizes.append(len(base64.b64encode(wrap(body).encode("utf-16-le"))))
+        return original(body, timeout_s)
+
+    s.backend.run_ps = spy
+    (root(s) / "Archivos" / "a.txt").write_text("hola")
+    op = backup.create_backup(s, "Archivos")
+    assert op.verified, op.error
+    assert max(sizes) > 8191, "el respaldo ya no supera el límite antiguo; la prueba perdió sentido"
+
+
+# -- Fase 9: listados por SFTP, navegación de la ruta revelada y respaldos explicados ---------
+def test_listdir_entries_and_missing(s, local_ps):
+    (root(s) / "Archivos" / "x.txt").write_text("abc")
+    got = {e.name: e for e in local_ps.listdir(str(root(s) / "Archivos"))}
+    assert got["x.txt"].bytes == 3 and not got["x.txt"].is_dir
+    assert local_ps.stat(str(root(s) / "nada")) is None
+    with pytest.raises(Exception):
+        local_ps.listdir(str(root(s) / "nada"))
+
+
+def test_revealed_lists_folders_and_navigates(s, tmp_path):
+    rev = tmp_path / "Entrega del curso"
+    (rev / "Sub carpeta").mkdir(parents=True)
+    (rev / "Sub carpeta" / "dentro.txt").write_text("d")
+    (rev / "b.txt").write_text("b")
+    op = revealed.list_revealed(s, str(rev))
+    assert op.verified, op.error
+    kinds = [(x["tipo"], x["nombre"]) for x in op.data["elementos"]]
+    assert kinds[0] == ("Carpeta", "Sub carpeta")          # carpetas primero
+    assert [x["nombre"] for x in op.data["archivos"]] == ["b.txt"]
+    assert op.data["superior"] == str(tmp_path)
+    sub = revealed.list_revealed(s, op.data["elementos"][0]["ruta"])
+    assert [x["nombre"] for x in sub.data["archivos"]] == ["dentro.txt"]
+
+
+def test_revealed_parent_never_above_root():
+    assert revealed.parent_revealed("C:\\") is None
+    assert revealed.parent_revealed("C:\\Program Files") == "C:\\"
+    assert revealed.parent_revealed("\\\\srv\\recurso") is None
+    assert revealed.parent_revealed("\\\\srv\\recurso\\a\\b") == "\\\\srv\\recurso\\a"
+
+
+def test_backup_preview_contents_and_changes_since(s):
+    (root(s) / "Temporales" / "antes.txt").write_text("antes")
+    (root(s) / "Restaurados" / "fuera.txt").write_text("no entra")
+    pv = backup.preview_backup(s, "Temporales")
+    assert pv.verified and [f["ruta"] for f in pv.data["archivos"]] == ["antes.txt"]
+    full = backup.preview_backup(s)
+    assert all(not f["ruta"].startswith("Restaurados") for f in full.data["archivos"])
+    assert "Temporales" in backup.backup_folders(s) and "Restaurados" not in backup.backup_folders(s)
+    op = backup.create_backup(s, "Temporales")
+    assert op.verified, op.error
+    bid = op.params["respaldo"]
+    lst = backup.list_backups(s)
+    assert lst.verified and lst.data[0]["respaldo"] == bid and lst.data[0]["archivos"] == 1
+    c = backup.backup_contents(s, bid)
+    assert c.verified and [f["ruta"] for f in c.data["archivos"]] == ["antes.txt"]
+    (root(s) / "Temporales" / "despues.pdf").write_bytes(b"%PDF nuevo")
+    r = backup.restore_backup(s, bid)
+    assert r.verified, r.error                      # la restauración sigue siendo correcta
+    assert [x["ruta"] for x in r.data["nuevos_en_origen"]] == ["despues.pdf"]
+    assert "despues.pdf" in r.message
+
+
+def test_empty_backup_preview(s):
+    pv = backup.preview_backup(s, "Informes")
+    assert pv.verified and pv.data["archivos"] == [] and pv.data["bytes"] == 0
+
+
+def test_scan_temp_by_sftp(s):
+    (root(s) / "Temporales" / "sub").mkdir()
+    (root(s) / "Temporales" / "sub" / "a.tmp").write_bytes(b"x" * 10)
+    (root(s) / "Temporales" / "b.tmp").write_bytes(b"x" * 3)
+    op = cleanup.scan_temp(s)
+    assert op.verified and op.data["total"] == 13
+    assert [f["ruta"] for f in op.data["archivos"]] == ["sub\\a.tmp", "b.tmp"]
+
+
+def test_return_to_origin_after_restore(s):
+    t = root(s) / "Temporales"
+    (t / "borrado.pdf").write_bytes(b"%PDF original")
+    (t / "sub").mkdir()
+    (t / "sub" / "cambia.txt").write_text("v1")
+    op = backup.create_backup(s, "Temporales")
+    bid = op.params["respaldo"]
+    (t / "borrado.pdf").unlink()                      # como la limpieza de Temporales
+    (t / "sub" / "cambia.txt").write_text("v2 local")
+    r = backup.restore_backup(s, bid)
+    assert r.verified, r.error
+    assert not (t / "borrado.pdf").exists()           # restaurar no toca el origen
+    back = backup.return_to_origin(s, bid, r.data["destino"])
+    states = {x["ruta"]: x["estado"] for x in back.data["archivos"]}
+    assert states == {"borrado.pdf": "devuelto", "sub\\cambia.txt": "conflicto"}
+    assert (t / "borrado.pdf").read_bytes() == b"%PDF original"
+    assert (t / "sub" / "cambia.txt").read_text() == "v2 local" and not back.verified
+    again = backup.return_to_origin(s, bid, r.data["destino"], overwrite=True)
+    states = {x["ruta"]: x["estado"] for x in again.data["archivos"]}
+    assert states == {"borrado.pdf": "ya estaba", "sub\\cambia.txt": "sobrescrito"} and again.verified
+    assert (t / "sub" / "cambia.txt").read_text() == "v1"
+    assert Path(r.data["destino"], "borrado.pdf").exists()   # la copia de Restaurados sigue ahí
+
+
+def test_return_to_origin_rejects_outside_restaurados(s):
+    op = backup.return_to_origin(s, "AMartinez_20260101-000000", str(root(s) / "Temporales"))
+    assert op.error and "Restaurados" in op.error

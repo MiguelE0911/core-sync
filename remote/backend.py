@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Callable
 
 from remote.ps import PSResult
@@ -23,12 +24,39 @@ class ConnectParams:
     timeout_s: float = 8.0
 
 
+@dataclass
+class Entry:
+    """Elemento de una carpeta remota leído por SFTP (sin arrancar PowerShell)."""
+    name: str
+    path: str          # ruta Windows completa
+    is_dir: bool
+    bytes: int | None  # None en carpetas
+    modified: str      # ISO 8601 con zona
+    read_only: bool
+    is_link: bool = False
+
+    @staticmethod
+    def iso(ts: float | None) -> str:
+        return datetime.fromtimestamp(ts or 0, tz=timezone.utc).astimezone().isoformat()
+
+
 class RemoteError(Exception):
     """Fallo remoto con un mensaje que ayuda a resolverlo."""
 
     def __init__(self, message: str, hint: str = ""):
         super().__init__(message)
         self.hint = hint
+
+
+class RemoteTimeout(RemoteError):
+    """Un comando remoto no terminó dentro del plazo (BOSGAME lento u ocupado)."""
+
+    def __init__(self, timeout_s: float):
+        super().__init__(
+            f"El comando superó {timeout_s:.0f} s sin terminar.",
+            "BOSGAME puede estar lento u ocupado. Puedes reintentar con más tiempo.",
+        )
+        self.timeout_s = timeout_s
 
 
 class UnknownHostKey(RemoteError):
@@ -69,3 +97,16 @@ class RemoteBackend(ABC):
 
     @abstractmethod
     def rename(self, remote_src: str, remote_dst: str) -> None: ...
+
+    # -- metadatos por SFTP (lectura; no arrancan PowerShell) -----------------
+    def listdir(self, path: str) -> list[Entry]:
+        """Contenido de una carpeta (sin '.' ni '..'). Lanza RemoteError con un mensaje claro."""
+        raise RemoteError("Este mecanismo remoto no permite listar por SFTP.")
+
+    def stat(self, path: str) -> Entry | None:
+        """Datos de un archivo o carpeta, o None si no existe."""
+        raise RemoteError("Este mecanismo remoto no permite consultar por SFTP.")
+
+    def read_text(self, path: str, max_bytes: int = 4_000_000) -> str:
+        """Lee un archivo de texto UTF-8 pequeño (manifiestos)."""
+        raise RemoteError("Este mecanismo remoto no permite leer por SFTP.")

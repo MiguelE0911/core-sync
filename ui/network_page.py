@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QComboBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+    QComboBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit,
     QPushButton, QSpinBox, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
@@ -13,10 +13,12 @@ from core import netprobe
 from core.result import OpResult
 from core.units import or_na
 from ops import network, port_lab, services
+from ui import dialogs
 from ui.theme import PALETTE
-from ui.widgets import ConnectedSection, NumItem, make_table
+from ui.service_picker import ServicePicker
+from ui.widgets import ConnectedSection, NumItem, bind_selection, make_table, selection_label
 
-STATE_COLORS = {netprobe.ACCEPTED: PALETTE["ok"], netprobe.REFUSED: PALETTE["muted"], netprobe.UNKNOWN: PALETTE["warn"]}
+STATE_COLORS = {netprobe.ACCEPTED: "ok", netprobe.REFUSED: "muted", netprobe.UNKNOWN: "warn"}  # claves de PALETTE
 STATE_TEXT = {netprobe.ACCEPTED: "● Aceptado", netprobe.REFUSED: "○ Rechazado", netprobe.UNKNOWN: "▲ Indeterminado"}
 
 
@@ -64,7 +66,7 @@ class NetworkTab(ConnectedSection):
                 if text == "No disponible":
                     item.setForeground(QColor(PALETTE["muted"]))
                 if it["sesion"]:
-                    item.setBackground(QColor("#CCFBF1"))
+                    item.setBackground(QColor(PALETTE["highlight"]))
                 self.table.setItem(r, c, item)
         self.table.resizeColumnsToContents()
         self.table.resizeRowsToContents()
@@ -91,10 +93,15 @@ class ConnectivityTab(ConnectedSection):
         f.addRow("Sesión SSH", self.l_ssh)
         self.table = make_table(["Eco", "Resultado", "Tiempo (ms)", "TTL"])
         note = QLabel("Las pruebas se hacen desde este equipo (cliente) hacia BOSGAME y no requieren sesión SSH. "
-                      "Un ping sin respuesta no demuestra que BOSGAME esté apagado: el firewall puede filtrar ICMP.")
+                      "Un ping sin respuesta no demuestra que BOSGAME esté apagado: Windows bloquea ICMP por defecto. "
+                      "Para permitirlo, en BOSGAME (PowerShell como administrador): New-NetFirewallRule -DisplayName "
+                      "\"CoreSync ICMPv4 eco\" -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow")
         note.setObjectName("muted"); note.setWordWrap(True)
+        note.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.verdict = QLabel(); self.verdict.setWordWrap(True); self.verdict.setObjectName("verdict")
+        self.verdict.setVisible(False)
         top = QHBoxLayout(); top.addWidget(btn); top.addWidget(self.target); top.addWidget(self.status, 1)
-        lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(note); lay.addWidget(g)
+        lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(self.verdict); lay.addWidget(note); lay.addWidget(g)
         lay.addWidget(QLabel("Ecos ICMP")); lay.addWidget(self.table, 1)
         session.config_changed.connect(self._update_target)
         self._update_target()
@@ -104,27 +111,43 @@ class ConnectivityTab(ConnectedSection):
         c = self.session.config.connection
         self.target.setText(f"Destino: {c.address or '(sin configurar)'}")
 
+    @staticmethod
+    def _paint(label: QLabel, key: str) -> None:
+        label.setStyleSheet(f"color: {PALETTE[key]};")
+
     def show(self, op: OpResult) -> None:
         d = op.data
+        key, text = d.get("veredicto") or ("info", "")
+        self.verdict.setText(("✔ " if key == "ok" else "⚠ " if key == "warn" else "✖ ") + text)
+        self.verdict.setStyleSheet(f"color: {PALETTE[key]}; font-weight: 600; padding: 6px 2px;")
+        self.verdict.setVisible(bool(text))
         i = d["icmp"]
+        self._paint(self.l_icmp, "ok" if i["recibidos"] else "warn")
+        self._paint(self.l_tcp, "ok" if d["tcp"]["state"] == "aceptado" else "error")
+        if d["ssh"]:
+            self._paint(self.l_ssh, "ok" if d["ssh"]["ok"] else "error")
+        else:
+            self.l_ssh.setStyleSheet("")
         if i["recibidos"]:
             self.l_icmp.setText(f"{i['recibidos']}/{i['enviados']} respuestas de {i['direccion']} · mín {i['min_ms']} "
                                 f"/ media {i['media_ms']} / máx {i['max_ms']} ms · pérdida {i['perdida_pct']} %\n"
                                 f"Método: {i['metodo']}")
         else:
-            self.l_icmp.setText(f"Sin respuesta ({i['error'] or 'ningún eco respondido'}). Puede estar filtrado; "
-                                f"no implica que el equipo esté apagado.\nMétodo: {i['metodo']}")
+            self.l_icmp.setText(f"Filtrado o sin respuesta ({i['error'] or 'ningún eco respondido'}). Windows bloquea "
+                                f"el ping por defecto; no implica que el equipo esté apagado.\nMétodo: {i['metodo']}")
         t = d["tcp"]
         self.l_tcp.setText(f"{STATE_TEXT[t['state']]} · puerto {t['port']} en {t['ms']} ms · {t['detail']}\n"
                            f"Método: {t['metodo']}")
         s = d["ssh"]
         self.l_ssh.setText("No hay sesión activa (no se probó)." if not s else
-                           (f"Responde {s['equipo']} en {s['ms']} ms" if s["ok"] else f"Sin respuesta: {s['error']}")
+                           (f"Sesión SSH activa · {s['equipo']} contesta por PowerShell en {s['ms']} ms "
+                            "(el tiempo incluye arrancar PowerShell en BOSGAME)" if s["ok"]
+                            else f"Sin respuesta: {s['error']}")
                            + (f"\nMétodo: {s['metodo']}" if s else ""))
         reps = i["respuestas"]
         self.table.setRowCount(len(reps))
         for r, rep in enumerate(reps):
-            status = QTableWidgetItem(("✔ " if rep["ok"] else "✖ ") + rep["status"])
+            status = QTableWidgetItem(("✔ " if rep["ok"] else "— filtrado · ") + rep["status"])
             status.setForeground(QColor(PALETTE["ok"] if rep["ok"] else PALETTE["warn"]))
             self.table.setItem(r, 0, NumItem(rep["seq"]))
             self.table.setItem(r, 1, status)
@@ -172,13 +195,13 @@ class PortsTab(ConnectedSection):
         for r, p in enumerate(rows):
             remote = {None: "– sin contraste", True: "Sí", False: "No"}[p["escucha_remota"]]
             state = QTableWidgetItem(STATE_TEXT[p["state"]])
-            state.setForeground(QColor(STATE_COLORS[p["state"]]))
+            state.setForeground(QColor(PALETTE[STATE_COLORS[p["state"]]]))
             cells = [NumItem(p["port"], f"{p['port']}" + ("  (práctica)" if p["port"] == practice else "")), state,
                      NumItem(p["ms"]), QTableWidgetItem(p["detail"]), QTableWidgetItem(remote),
                      QTableWidgetItem(p["pid"] or ""), QTableWidgetItem(p["proceso"] or "")]
             for c, item in enumerate(cells):
                 if p["state"] == netprobe.ACCEPTED:
-                    item.setBackground(QColor("#CCFBF1"))
+                    item.setBackground(QColor(PALETTE["highlight"]))
                 self.table.setItem(r, c, item)
         self.table.setSortingEnabled(True)
         self.table.resizeColumnsToContents()
@@ -192,9 +215,15 @@ class ServicesTab(ConnectedSection):
         super().__init__(session)
         btn = QPushButton("Consultar servicios")
         btn.clicked.connect(self.query)
-        self.remote_buttons.append(btn)
+        self.btn_pick = QPushButton("Elegir servicios…")
+        self.btn_pick.setToolTip("Elige libremente qué servicios consultar entre todos los de BOSGAME.")
+        self.btn_pick.clicked.connect(self.pick)
+        self.remote_buttons += [btn, self.btn_pick]
         self.summary = QLabel(); self.summary.setObjectName("muted"); self.summary.setWordWrap(True)
+        self.chosen = QLabel(); self.chosen.setObjectName("muted"); self.chosen.setWordWrap(True)
         self.table = make_table(self.HEAD)
+        self.selected = selection_label()
+        bind_selection(self.table, self.selected, self._describe_row)
 
         self.g_manage = QGroupBox()
         self.btn_start, self.btn_stop, self.btn_restart = (QPushButton(t) for t in ("Iniciar", "Detener", "Reiniciar"))
@@ -212,15 +241,25 @@ class ServicesTab(ConnectedSection):
         row.addWidget(self.demo, 1)
         ml.addLayout(row); ml.addWidget(self.log)
 
-        top = QHBoxLayout(); top.addWidget(btn); top.addWidget(self.status, 1)
-        lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(self.summary); lay.addWidget(self.table, 1)
+        top = QHBoxLayout(); top.addWidget(btn); top.addWidget(self.btn_pick); top.addWidget(self.status, 1)
+        lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(self.chosen); lay.addWidget(self.summary)
+        lay.addWidget(self.table, 1); lay.addWidget(self.selected)
         lay.addWidget(self.g_manage)
         session.config_changed.connect(self._update_service)
         self._update_service()
         self._update_demo()
         self._on_connection()
 
+    def _describe_row(self, row: int) -> str | None:
+        item = self.table.item(row, 0)
+        state = self.table.item(row, 2)
+        return f"{item.text().replace('  (práctica)', '')} · {state.text()}" if item and state else None
+
     def _update_service(self) -> None:
+        names = self.session.config.lab.services_to_query
+        self.chosen.setText("Servicios a consultar: " + (", ".join(names) if names else
+                                                         "ninguno. Usa «Elegir servicios…».")
+                            + " (el servicio de práctica siempre se incluye).")
         name = self.session.config.lab.practice_service
         self.g_manage.setTitle(f"Acción 14 · Servicio de práctica autorizado: {name or '(sin definir)'}")
         self.g_manage.setEnabled(bool(name))
@@ -232,6 +271,19 @@ class ServicesTab(ConnectedSection):
 
     def query(self) -> None:
         self.launch(services.query_services, on_done=self.show)
+
+    def pick(self) -> None:
+        self.launch(services.list_all, on_done=self._open_picker, busy_text="Leyendo la lista de servicios de BOSGAME…")
+
+    def _open_picker(self, op: OpResult) -> None:
+        dlg = ServicePicker(self, op.data, self.session.config.lab.services_to_query)
+        if not dlg.exec():
+            return
+        cfg = self.session.config.model_copy(deep=True)
+        cfg.lab.services_to_query = dlg.selected_names()
+        cfg.save()
+        self.session.set_config(cfg)
+        self.query()
 
     def show(self, op: OpResult) -> None:
         self.summary.setText(op.message + " Estado leído del Administrador de servicios (no se deduce por el puerto).")
@@ -248,15 +300,15 @@ class ServicesTab(ConnectedSection):
             cells[2].setForeground(QColor(color if s["existe"] else PALETTE["error"]))
             for c, item in enumerate(cells):
                 if s.get("practica"):
-                    item.setBackground(QColor("#CCFBF1"))
+                    item.setBackground(QColor(PALETTE["highlight"]))
                 self.table.setItem(r, c, item)
         self.table.resizeColumnsToContents()
 
     def manage(self, action: str) -> None:
         name = self.session.config.lab.practice_service
-        if action in ("stop", "restart") and QMessageBox.question(
-                self, "Confirmar", f"¿{services.ACTIONS[action][2]} el servicio {name} en BOSGAME?") \
-                != QMessageBox.StandardButton.Yes:
+        if action in ("stop", "restart") and not dialogs.confirm(
+                self, "Confirmar", f"¿{services.ACTIONS[action][2]} el servicio {name} en BOSGAME?",
+                accept=services.ACTIONS[action][2], reject="Cancelar", danger=True):
             return
         self.log.appendPlainText(f"> Instrucción a ejecutar:\n{services.service_body(name, action).strip()}\n")
         self.launch(services.manage_service, action, on_done=lambda op: self._managed(op, action),
@@ -317,18 +369,26 @@ class PortLabTab(ConnectedSection):
             self.option.addItem(f"{n} · {label}", n)
         self.pid = QSpinBox(); self.pid.setRange(0, 2_147_483_647); self.pid.setSpecialValueText("(sin PID)")
         self.name = QLineEdit(); self.name.setPlaceholderText("Nombre de proceso o servicio (opción 2)")
+        self.btn_detect = QPushButton("Detectar PID")
+        self.btn_detect.setToolTip("Busca qué PID escucha ahora en el puerto de práctica (opción 1) y lo escribe en PID.")
+        self.btn_detect.clicked.connect(lambda: self._run(port_lab.run_option, 1, None, None, track=True,
+                                                          busy="Buscando el PID del puerto de práctica…"))
+        self.pid_hint = QLabel(); self.pid_hint.setObjectName("muted"); self.pid_hint.setWordWrap(True)
+        self.detected_pid: int | None = None
         self.btn_preview = QPushButton("Ver instrucción")
         self.btn_exec = QPushButton("Ejecutar instrucción mostrada")
         self.btn_preview.clicked.connect(self._preview)
         self.btn_exec.clicked.connect(self._execute)
-        self.remote_buttons += [self.btn_exec]
+        self.remote_buttons += [self.btn_exec, self.btn_detect]
         self.local_buttons.append(self.btn_preview)
         for w in (self.option.currentIndexChanged, self.pid.valueChanged, self.name.textChanged):
             w.connect(self._invalidate_preview)
         g_menu = QGroupBox("Menú de instrucciones (la aplicación no elige la solución)")
         mf = QFormLayout(g_menu)
         mf.addRow("Instrucción", self.option)
-        mf.addRow("PID", self.pid)
+        pid_row = QHBoxLayout(); pid_row.addWidget(self.pid, 1); pid_row.addWidget(self.btn_detect)
+        mf.addRow("PID", pid_row)
+        mf.addRow("", self.pid_hint)
         mf.addRow("Nombre", self.name)
         mb = QHBoxLayout(); mb.addWidget(self.btn_preview); mb.addWidget(self.btn_exec); mb.addStretch()
         mf.addRow(mb)
@@ -412,6 +472,9 @@ class PortLabTab(ConnectedSection):
         self._previewed = self._current()
         extra = ("\n(después se comprobarán servicio activo, puerto accesible y SSH, y se guardará la evidencia)"
                  if opt == 5 else "")
+        if opt == 4 and self.detected_pid and pid != self.detected_pid:
+            extra += (f"\n⚠ El PID {pid} no coincide con el último PID detectado en el puerto de práctica "
+                      f"({self.detected_pid}). Pulsa «Detectar PID» si el servicio se reinició.")
         self._write(f"> Instrucción {opt} · {port_lab.MENU[opt]} — se ejecutará exactamente:\n{body.strip()}{extra}")
         self._on_connection()
 
@@ -419,9 +482,10 @@ class PortLabTab(ConnectedSection):
         opt, pid, name, *_ = self._current()
         if self._previewed != self._current():
             return
-        if opt == 4 and QMessageBox.question(self, "Confirmar", f"¿Terminar el proceso con PID {pid} en BOSGAME?\n"
-                                             "Solo se ejecutará si el PID es el del puerto o servicio de práctica.") \
-                != QMessageBox.StandardButton.Yes:
+        if opt == 4 and not dialogs.confirm(
+                self, "Confirmar", f"¿Terminar el proceso con PID {pid} en BOSGAME?",
+                "Solo se ejecutará si el PID es el del puerto o servicio de práctica.",
+                accept="Terminar proceso", reject="Cancelar", danger=True):
             return
         self._previewed = None
         if opt == 5:
@@ -434,14 +498,14 @@ class PortLabTab(ConnectedSection):
 
     def _restore(self) -> None:
         if not self.cycle.can_restore():
-            QMessageBox.information(self, "Restaurar", "Guarda primero la evidencia de corrección.")
+            dialogs.info(self, "Restaurar", "Guarda primero la evidencia de corrección.")
             return
         self._run(port_lab.restore_step, self.cycle, busy="Restaurando y comprobando…")
 
     def _reset(self) -> None:
-        if QMessageBox.question(self, "Nuevo ciclo", "¿Empezar un ciclo nuevo? El progreso actual se descarta "
-                                "(el historial y las evidencias ya guardadas se conservan).") \
-                == QMessageBox.StandardButton.Yes:
+        if dialogs.confirm(self, "Nuevo ciclo", "¿Empezar un ciclo nuevo?",
+                           "El progreso actual se descarta (el historial y las evidencias ya guardadas se conservan).",
+                           accept="Nuevo ciclo", reject="Cancelar"):
             self.cycle.reset()
             self.out.clear()
             self._refresh()
@@ -450,8 +514,23 @@ class PortLabTab(ConnectedSection):
         """track=True: la operación devuelta se añade al ciclo (las funciones *_step ya lo hacen)."""
         self.launch(fn, *args, on_done=lambda r: self._done(r, track), busy_text=busy, always=True)
 
+    def _detect_pid(self, ops: list[OpResult]) -> None:
+        port = self.session.config.lab.practice_port
+        for op in ops:
+            pid = port_lab.detect_practice_pid(op, port)
+            if pid:
+                self.detected_pid = pid
+                if self.pid.value() != pid:
+                    self.pid.setValue(pid)
+                self.pid_hint.setText(f"PID detectado en el puerto {port}: {pid} (escrito en el campo PID).")
+                return
+            if op.executed and not op.error and (op.params.get("opcion") == 1 or op.action == 12):
+                self.detected_pid = None
+                self.pid_hint.setText(f"Ningún proceso escucha ahora en el puerto {port}.")
+
     def _done(self, result, track: bool) -> None:
         ops = result if isinstance(result, list) else [result]
+        self._detect_pid(ops)
         for op in ops:
             if track:
                 self.cycle.add(op)

@@ -82,3 +82,12 @@ def test_service_body_rejects_injection():
     import pytest
     with pytest.raises(ValueError):
         services.service_body("sshd'; Stop-Computer", "stop")
+
+
+def test_list_all_services(tmp_path, local_ps):
+    s = make_session(tmp_path, local_ps)
+    op = services.list_all(s)
+    assert op.verified, op.error
+    names = {r["nombre"].lower() for r in op.data}
+    assert "winmgmt" in names and all({"nombre", "mostrar", "estado", "inicio"} <= set(r) for r in op.data)
+    assert not s.log.rows()                               # consulta auxiliar: no se registra

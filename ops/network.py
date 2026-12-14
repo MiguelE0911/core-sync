@@ -90,12 +90,13 @@ def connectivity(session: Session) -> OpResult:
     if session.connected:
         op.command += "\n[BOSGAME] PowerShell por la sesión SSH: $env:COMPUTERNAME"
         try:
-            res = session.backend.run_ps("$env:COMPUTERNAME", timeout_s=30)
-            data["ssh"] = {"metodo": "Comando PowerShell por la sesión SSH activa", "ok": res.ok,
-                           "ms": round(res.duration_s * 1000, 1), "equipo": res.data, "error": res.error}
+            res = session.run_ps("$env:COMPUTERNAME", timeout_s=30)
+            data["ssh"] = {"metodo": "Sesión SSH activa + comando PowerShell ($env:COMPUTERNAME)", "ok": res.ok,
+                           "ms": round(res.duration_s * 1000, 1), "equipo": res.data, "error": res.error,
+                           "transporte": session.backend.is_connected()}
         except RemoteError as e:
-            data["ssh"] = {"metodo": "Comando PowerShell por la sesión SSH activa", "ok": False, "ms": None,
-                           "equipo": None, "error": str(e)}
+            data["ssh"] = {"metodo": "Sesión SSH activa + comando PowerShell ($env:COMPUTERNAME)", "ok": False, "ms": None,
+                           "equipo": None, "error": str(e), "transporte": session.backend.is_connected()}
     op.executed = True
     op.data = data
     icmp_ok = ping.received > 0
@@ -110,10 +111,22 @@ def connectivity(session: Session) -> OpResult:
     ]
     if data["ssh"]:
         parts.append(f"SSH: {'responde' if ssh_ok else 'sin respuesta'}"
-                     + (f" en {data['ssh']['ms']} ms" if ssh_ok else ""))
+                     + (f"; PowerShell contesta en {data['ssh']['ms']} ms (incluye su arranque)" if ssh_ok else ""))
     op.message = ". ".join(parts) + "."
     if not op.verified:
         op.message += " Ningún método obtuvo respuesta: revisa IP, red y firewall."
+    if icmp_ok and (tcp_ok or ssh_ok):
+        data["veredicto"] = ("ok", "BOSGAME accesible por todos los métodos.")
+    elif tcp_ok or ssh_ok:
+        data["veredicto"] = ("warn", "BOSGAME accesible: " + " y ".join(
+            x for x, ok in ((f"TCP {c.port}", tcp_ok), ("SSH", ssh_ok)) if ok)
+            + " responden. El ping (ICMP) no responde: lo filtra el firewall de BOSGAME; no es una falla de conexión.")
+    elif icmp_ok:
+        data["veredicto"] = ("warn", f"BOSGAME responde al ping, pero el puerto {c.port} no acepta conexiones: "
+                                     "revisa que el servicio SSH esté iniciado.")
+    else:
+        data["veredicto"] = ("error", "Sin respuesta por ningún método. No significa necesariamente que BOSGAME esté "
+                                      "apagado: revisa IP, red, cable y firewall.")
     return session.record(op)
 
 
@@ -147,7 +160,7 @@ def scan_ports(session: Session) -> OpResult:
         body = listeners_body(start, end)
         op.command += "\n[BOSGAME] Contraste:\n" + body.strip()
         try:
-            res = session.backend.run_ps(body, timeout_s=60)
+            res = session.run_ps(body, timeout_s=60)
             if res.ok:
                 remote = as_list(res.data)
             else:

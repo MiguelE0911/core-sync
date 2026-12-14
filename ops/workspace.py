@@ -1,10 +1,20 @@
 """Acciones 2, 3 y 4: identidad, conexión y carpeta personal."""
 from __future__ import annotations
 
+import shutil
+import socket
+import tempfile
+import time
+from pathlib import Path
+from typing import Callable
+
+from app.config import AppConfig, app_data_dir
 from app.session import RemoteIdentity, Session
+from core import netprobe
 from core.result import OpResult, now_local
 from records.activity import COLUMNS
-from remote.backend import ConnectParams, RemoteError, UnknownHostKey
+from remote.backend import ConnectParams, RemoteBackend, RemoteError, RemoteTimeout, UnknownHostKey
+from remote.ssh_backend import SSHBackend
 from remote.ps import ps_str, ps_str_array
 from ops.common import run_body
 
@@ -61,7 +71,7 @@ def connect(session: Session, password: str) -> OpResult:
     try:
         session.backend.connect(ConnectParams(c.address, c.port, c.username, password, c.timeout_s))
         op.executed = True
-        res = session.backend.run_ps(_WHOAMI, timeout_s=30)
+        res = session.run_ps(_WHOAMI, timeout_s=30)
         if not res.ok:
             raise RemoteError(f"Conectado, pero PowerShell remoto falló: {res.error}")
         d = res.data or {}
@@ -90,6 +100,154 @@ def connect(session: Session, password: str) -> OpResult:
     finally:
         session.connection_changed.emit(session.connected)
     return session.record(op)
+
+
+# -- Acción 3: probar la conexión sin abrir sesión -----------------------------
+OK, WARN, FAIL, SKIP = "ok", "aviso", "error", "omitido"
+
+
+def _stage(etapa: str, estado: str, detalle: str, ms: float | None = None) -> dict:
+    return {"etapa": etapa, "estado": estado, "detalle": detalle, "ms": None if ms is None else round(ms, 1)}
+
+
+def test_connection(session: Session, password: str, config: AppConfig | None = None,
+                    backend_factory: Callable[[Path], RemoteBackend] | None = None) -> OpResult:
+    """Comprueba por etapas si CoreSync podría conectarse a BOSGAME, sin tocar la sesión activa.
+
+    Usa los valores del formulario (aunque no estén guardados) y un backend temporal con una COPIA de
+    known_hosts: una huella nueva se informa pero no se guarda ni se confía en ella.
+    """
+    cfg = config or session.config
+    c = cfg.connection
+    op = OpResult(3, "Probar conexión", destination=f"{c.address}:{c.port}",
+                  params={"equipo": c.host_name, "direccion": c.address, "puerto": c.port, "usuario": c.username,
+                          "mecanismo": "prueba por etapas (no abre sesión)"})
+    stages: list[dict] = []
+    op.data = {"etapas": stages}
+
+    def finish() -> OpResult:
+        op.executed = True
+        failed = [x for x in stages if x["estado"] == FAIL]
+        warned = [x for x in stages if x["estado"] == WARN]
+        op.verified = not failed and all(x["estado"] != SKIP for x in stages)
+        if failed:
+            op.message = f"La conexión no es posible: {failed[0]['etapa']} — {failed[0]['detalle']}"
+        else:
+            op.message = ("Todas las etapas pasaron." if not warned else
+                          "Se puede conectar, con avisos: " + "; ".join(f"{x['etapa']}: {x['detalle']}" for x in warned))
+        return session.record(op)
+
+    def skip_from(names: list[str]) -> None:
+        stages.extend(_stage(n, SKIP, "No se probó porque una etapa anterior falló.") for n in names)
+
+    later = ["Saludo SSH y huella", "Autenticación", "PowerShell remoto", "Carpeta base"]
+    if not c.address or not c.username:
+        stages.append(_stage("Dirección", FAIL, "Indica la IP o el nombre del equipo y el usuario."))
+        skip_from(["Puerto TCP"] + later)
+        return finish()
+    if not password:
+        stages.append(_stage("Contraseña", FAIL, "Escribe la contraseña (o guárdala en el Administrador de credenciales)."))
+        skip_from(["Puerto TCP"] + later)
+        return finish()
+
+    t0 = time.perf_counter()
+    try:
+        socket.getaddrinfo(c.address, c.port, type=socket.SOCK_STREAM)
+        stages.append(_stage("Dirección", OK, f"{c.address} se resuelve correctamente.", (time.perf_counter() - t0) * 1000))
+    except socket.gaierror:
+        stages.append(_stage("Dirección", FAIL, f"No se pudo resolver '{c.address}'. Usa la IP o revisa el nombre."))
+        skip_from(["Puerto TCP"] + later)
+        return finish()
+
+    probe = netprobe.tcp_probe(c.address, c.port, min(max(c.timeout_s, 1.0), 8.0))
+    if probe.state == netprobe.ACCEPTED:
+        stages.append(_stage("Puerto TCP", OK, f"El puerto {c.port} acepta conexiones.", probe.ms))
+    elif probe.state == netprobe.REFUSED:
+        stages.append(_stage("Puerto TCP", FAIL, f"El equipo respondió pero rechazó el puerto {c.port}: "
+                             "sshd no está en marcha o escucha en otro puerto.", probe.ms))
+        skip_from(later)
+        return finish()
+    else:
+        stages.append(_stage("Puerto TCP", FAIL, f"Sin respuesta en el puerto {c.port}: revisa la IP, la red y el "
+                             "firewall. Un equipo encendido también puede filtrar el puerto.", probe.ms))
+        skip_from(later)
+        return finish()
+
+    tmp = Path(tempfile.mkdtemp(prefix="coresync_prueba_"))
+    known = tmp / "known_hosts"
+    real = app_data_dir() / "known_hosts"
+    if real.exists():
+        shutil.copyfile(real, known)
+    backend = (backend_factory or SSHBackend)(known)
+    params = ConnectParams(c.address, c.port, c.username, password, c.timeout_s)
+    try:
+        t1 = time.perf_counter()
+        fingerprint_new = ""
+        try:
+            backend.connect(params)
+        except UnknownHostKey as e:
+            fingerprint_new = f"{e.key_type} SHA256:{e.fingerprint}"
+            backend.trust_host_key(c.address, c.port, e.key)  # type: ignore[attr-defined]  # solo en la copia temporal
+            backend.connect(params)
+        elapsed = (time.perf_counter() - t1) * 1000
+        stages.append(_stage("Saludo SSH y huella", WARN if fingerprint_new else OK,
+                             (f"Huella nueva {fingerprint_new}: al conectar se pedirá confirmarla (no se guardó)."
+                              if fingerprint_new else "La huella coincide con la guardada.")))
+        stages.append(_stage("Autenticación", OK, f"{c.username} fue aceptado.", elapsed))
+    except RemoteError as e:
+        msg = str(e)
+        if msg.startswith("Autenticación"):
+            stages.append(_stage("Saludo SSH y huella", OK, "El servidor SSH respondió."))
+            stages.append(_stage("Autenticación", FAIL, "Usuario o contraseña incorrectos (o la cuenta no puede usar SSH)."))
+            skip_from(later[2:])
+        else:
+            stages.append(_stage("Saludo SSH y huella", FAIL, msg + (f" {e.hint}" if e.hint else "")))
+            skip_from(later[1:])
+        backend.close(); shutil.rmtree(tmp, ignore_errors=True)
+        return finish()
+
+    try:
+        try:
+            res = backend.run_ps(_WHOAMI, timeout_s=max(c.command_timeout_s, 30))
+        except RemoteTimeout as e:
+            stages.append(_stage("PowerShell remoto", FAIL, f"No respondió en {e.timeout_s:.0f} s: BOSGAME está lento "
+                                 "u ocupado. Sube 'Espera de comandos'."))
+            skip_from(later[3:])
+            return finish()
+        except RemoteError as e:
+            stages.append(_stage("PowerShell remoto", FAIL, str(e)))
+            skip_from(later[3:])
+            return finish()
+        if not res.ok:
+            stages.append(_stage("PowerShell remoto", FAIL, f"PowerShell falló: {res.error}"))
+            skip_from(later[3:])
+            return finish()
+        d = res.data or {}
+        name = str(d.get("equipo", ""))
+        expected = c.host_name.strip().upper()
+        if expected and name.upper() != expected:
+            stages.append(_stage("PowerShell remoto", WARN,
+                                 f"Responde como '{name}' y se esperaba '{c.host_name}'. Verifica el destino.",
+                                 res.duration_s * 1000))
+        elif not d.get("admin"):
+            stages.append(_stage("PowerShell remoto", WARN, f"{name} (PowerShell {d.get('ps')}) sin privilegios de "
+                                 "administrador: las acciones 14 y 15 fallarán.", res.duration_s * 1000))
+        else:
+            stages.append(_stage("PowerShell remoto", OK, f"{name} · {d.get('usuario')} (administrador) · PowerShell "
+                                 f"{d.get('ps')} · {d.get('so')}", res.duration_s * 1000))
+        base = cfg.lab.base_path
+        res = backend.run_ps(f"Test-Path -LiteralPath {ps_str(base)} -PathType Container", timeout_s=max(c.command_timeout_s, 30))
+        if res.ok and res.data:
+            stages.append(_stage("Carpeta base", OK, f"{base} existe.", res.duration_s * 1000))
+        elif res.ok:
+            stages.append(_stage("Carpeta base", WARN, f"{base} no existe todavía; 'Preparar carpeta personal' la crea.",
+                                 res.duration_s * 1000))
+        else:
+            stages.append(_stage("Carpeta base", WARN, f"No se pudo comprobar {base}: {res.error}"))
+    finally:
+        backend.close()
+        shutil.rmtree(tmp, ignore_errors=True)
+    return finish()
 
 
 def disconnect(session: Session) -> OpResult:
@@ -164,7 +322,7 @@ $p = Join-Path {ps_str(root)} 'identificacion.txt'
 if (-not (Test-Path -LiteralPath {ps_str(root)} -PathType Container)) {{ throw 'La carpeta personal no existe. Ejecuta primero "Preparar carpeta".' }}
 [IO.File]::AppendAllText($p, {ps_str(block)}, (New-Object Text.UTF8Encoding $true))
 $txt = [IO.File]::ReadAllText($p)
-[pscustomobject]@{{ ruta = $p; contiene_sesion = $txt.Contains({ps_str("Sesión: " + session.session_id)}); bytes = (Get-Item -LiteralPath $p).Length }}
+[pscustomobject]@{{ ruta = $p; contiene_sesion = $txt.Contains({ps_str("Sesión: " + session.session_id)}); bytes = (Get-Item -LiteralPath $p -Force).Length }}
 """
     op = OpResult(2, "Identificar al estudiante",
                   params={"nombre": s.full_name, "grupo": s.group, "id": s.student_id, "sesion": session.session_id},

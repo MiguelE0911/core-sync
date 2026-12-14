@@ -22,7 +22,7 @@ OUT = ROOT / "docs" / "capturas"
 os.environ["CORESYNC_HOME"] = str(DEMO / "appdata")
 
 from PySide6.QtCore import Qt, QThreadPool  # noqa: E402
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox, QTabWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QFileDialog, QTabWidget  # noqa: E402
 
 from app.config import AppConfig, ConnectionConfig, LabConfig, StudentConfig  # noqa: E402
 from app.session import RemoteIdentity, Session  # noqa: E402
@@ -33,7 +33,8 @@ from ui.history_page import HistoryPage  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 from ui.monitor_page import CpuRamTab  # noqa: E402
 from ui.network_page import NetworkPage, PortLabTab, PortsTab  # noqa: E402
-from ui.theme import QSS  # noqa: E402
+from ui import dialogs  # noqa: E402
+from ui.theme import QSS, apply_theme  # noqa: E402
 from ui.widgets import ConnectedSection  # noqa: E402
 
 
@@ -58,13 +59,24 @@ class SlowLocal(LocalPSBackend):
 
 
 def main() -> None:
+    # Uso: python tools/capturas.py            → docs/capturas (tema claro)
+    #      python tools/capturas.py --oscuro D → capturas del tema oscuro en la carpeta D (revisión)
+    global OUT
+    dark = "--oscuro" in sys.argv
+    if dark:
+        OUT = Path(sys.argv[sys.argv.index("--oscuro") + 1])
     shutil.rmtree(DEMO, ignore_errors=True)
     OUT.mkdir(parents=True, exist_ok=True)
     listener = socket.socket(); listener.bind(("127.0.0.1", 8005)); listener.listen()
 
-    app = QApplication(sys.argv); app.setStyleSheet(QSS)
-    QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Yes)
-    QMessageBox.information = staticmethod(lambda *a, **k: None)
+    app = QApplication(sys.argv)
+    app.setStyle("Fusion"); app.styleHints().setColorScheme(Qt.ColorScheme.Light); app.setStyleSheet(QSS)
+    if dark:
+        apply_theme(app, "oscuro")
+    # Sin diálogos modales durante las capturas: toda pregunta se responde «sí».
+    dialogs.confirm = lambda *a, **k: True
+    dialogs.info = dialogs.warn = dialogs.error = lambda *a, **k: None
+    dialogs.timeout_retry = lambda *a, **k: False
     cfg = AppConfig(connection=ConnectionConfig(address="127.0.0.1", username="laboratorio"),
                     lab=LabConfig(base_path=str(DEMO / "Laboratorio"), tcp_range_start=8000, tcp_range_end=8010,
                                   practice_port=8005, practice_service="", services_to_query=["sshd", "Winmgmt", "Spooler"],

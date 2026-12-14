@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from app.session import Session
 from core import netprobe
 from core.result import OpResult
-from remote.backend import RemoteError
+from remote.backend import RemoteError, RemoteTimeout
 from remote.ps import as_list, ps_int, ps_str
 from ops import evidence, network, services
 from ops.common import run_body
@@ -106,8 +106,12 @@ for ($k = 0; $k -lt 10 -and $cur; $k++) {{
     if ($cur) {{ $protegidos += [int]$cur }}
 }}
 if ($protegidos -contains $id) {{ throw "El PID $id pertenece a sshd o a la sesión remota; no se termina." }}
+$actual = if ($owners.Count) {{ "el puerto $port lo ocupa ahora el PID " + ($owners -join ', ') }} else {{ "ningún proceso escucha ahora en el puerto $port" }}
+if (-not (Get-Process -Id $id -ErrorAction SilentlyContinue)) {{
+    throw "El PID $id ya no existe (¿se detuvo o reinició el servicio?); $actual. Usa 'Detectar PID' y vuelve a intentarlo."
+}}
 if (-not ($owners -contains $id) -and -not ($svcPid -gt 0 -and $svcPid -eq $id)) {{
-    throw "El PID $id no escucha en el puerto de práctica $port ni es el proceso del servicio de práctica; no se termina."
+    throw "El PID $id no escucha en el puerto de práctica $port ni es el proceso del servicio de práctica; $actual. No se termina."
 }}
 $p = Get-Process -Id $id
 $nombre = $p.ProcessName
@@ -142,6 +146,32 @@ def build_template(option: int, session: Session, pid: int | None = None, name: 
     if option == 5:
         return template_5(lab.practice_service)
     raise LabConfigError(f"Opción de menú no válida: {option}")
+
+
+def detect_practice_pid(op: OpResult, practice_port: int | None) -> int | None:
+    """PID que escucha en el puerto de práctica según la salida de una operación (opción 1, acción 12, estado, cierre)."""
+    if not practice_port or not op.executed or op.error:
+        return None
+    d = op.data
+    rows: list[dict] = []
+    if op.action == 15 and op.params.get("opcion") == 1 and isinstance(d, list):
+        rows = [{"pid": r.get("pid")} for r in d if r.get("puerto") == practice_port]
+    elif op.action == 12 and isinstance(d, dict):
+        for p in d.get("puertos", []):
+            if p.get("port") == practice_port and p.get("pid"):
+                rows += [{"pid": x.strip()} for x in str(p["pid"]).split(",")]
+    elif op.action == 15 and isinstance(d, dict) and isinstance(d.get("practica"), dict):
+        rows = d["practica"].get("escuchas") or []
+    elif op.action == 15 and isinstance(d, dict) and d.get("lecturas"):
+        rows = d["lecturas"][-1].get("escuchas") or []
+    for r in rows:
+        try:
+            pid = int(r.get("pid"))
+        except (TypeError, ValueError):
+            continue
+        if pid > 4:
+            return pid
+    return None
 
 
 def run_option(session: Session, option: int, pid: int | None = None, name: str | None = None) -> OpResult:
@@ -225,7 +255,7 @@ class Check:
 
 
 def _snapshot(session: Session, port: int, service: str) -> dict:
-    res = session.backend.run_ps(_snapshot_body(port, service), timeout_s=60)
+    res = session.run_ps(_snapshot_body(port, service), timeout_s=60)
     if not res.ok:
         raise RemoteError(f"No se pudo consultar BOSGAME: {res.error}")
     d = res.data or {}
@@ -252,6 +282,7 @@ def check_closure(session: Session, recheck_s: float = RECHECK_S, known_pids: se
         probe2 = netprobe.tcp_probe(c.address, lab.practice_port, lab.tcp_timeout_s)
     except RemoteError as e:
         op.error = str(e)
+        op.timed_out = isinstance(e, RemoteTimeout)
         return session.record(op)
     op.executed = True
     pids1 = {x["pid"] for x in first["escuchas"]}
@@ -297,11 +328,12 @@ def check_restore(session: Session) -> OpResult:
         snap = _snapshot(session, lab.practice_port, lab.practice_service)
     except RemoteError as e:
         op.error = str(e)
+        op.timed_out = isinstance(e, RemoteTimeout)
         return session.record(op)
     op.executed = True
     probe = netprobe.tcp_probe(c.address, lab.practice_port, lab.tcp_timeout_s)
     try:
-        ctl = session.backend.run_ps("$env:COMPUTERNAME", timeout_s=30)
+        ctl = session.run_ps("$env:COMPUTERNAME", timeout_s=30)
         ssh_ok, ssh_detail = ctl.ok, (f"responde {ctl.data} en {ctl.duration_s * 1000:.0f} ms" if ctl.ok else ctl.error)
     except RemoteError as e:
         ssh_ok, ssh_detail = False, str(e)
@@ -335,12 +367,13 @@ def initial_state(session: Session) -> OpResult:
             + "\n# y el estado del servicio de práctica:\n" + _snapshot_body(lab.practice_port, lab.practice_service).strip())
     op.command = body
     try:
-        res = session.backend.run_ps(network.listeners_body(lab.tcp_range_start, lab.tcp_range_end), timeout_s=60)
+        res = session.run_ps(network.listeners_body(lab.tcp_range_start, lab.tcp_range_end), timeout_s=60)
         if not res.ok:
             raise RemoteError(res.error)
         snap = _snapshot(session, lab.practice_port, lab.practice_service)
     except RemoteError as e:
         op.error = str(e)
+        op.timed_out = isinstance(e, RemoteTimeout)
         return session.record(op)
     op.executed = True
     listeners = as_list(res.data)

@@ -64,10 +64,16 @@ Get-NetFirewallRule -Name *OpenSSH* | Select Name, Enabled
 2. Completa los **parámetros del laboratorio** que entrega el docente: carpeta base, rango TCP autorizado, servicio y puerto de práctica, servicios a consultar. Nada de esto está fijado en el código.
 3. Completa **Estudiante** (nombre, grupo, identificador). La carpeta personal será `<carpeta base>\<identificador>`.
 4. **Guardar configuración** → queda registrada como acción 1 (se relee y se comprueba).
-5. **Conectar** (acción 3). La primera vez se muestra la huella SHA-256 del servidor: compárala con la de BOSGAME antes de aceptarla. Si el equipo responde con otro nombre, CoreSync lo advierte.
-6. **Preparar carpeta personal** (acción 4) y **Registrar identificación** (acción 2) → crea `Archivos, Respaldos, Restaurados, Evidencias, Informes, Temporales`, `actividad.csv` e `identificacion.txt`.
+5. **Probar conexión** (opcional, acción 3): comprueba por etapas dirección, puerto TCP, SSH y huella, usuario y contraseña, PowerShell remoto (nombre del equipo y privilegios) y carpeta base, **sin abrir sesión** y con los datos del formulario aunque no estén guardados. Cada etapa indica qué corregir.
+6. **Conectar** (acción 3). La primera vez se muestra la huella SHA-256 del servidor: compárala con la de BOSGAME antes de aceptarla. Si el equipo responde con otro nombre, CoreSync lo advierte.
+7. **Preparar carpeta personal** (acción 4) y **Registrar identificación** (acción 2) → crea `Archivos, Respaldos, Restaurados, Evidencias, Informes, Temporales`, `actividad.csv` e `identificacion.txt`.
 
 La cabecera muestra siempre estudiante, equipo, IP, sesión y estado de conexión antes de cualquier operación.
+
+**Avisos y esperas**
+- Mientras una consulta u operación está en curso, una **barra de carga** bajo la cabecera muestra qué se hace y cuántos segundos lleva.
+- **Espera de comandos** (Conexión y estudiante): tiempo mínimo que CoreSync espera la respuesta de cada comando en BOSGAME (60 s por defecto). Si se agota, aparece un aviso con **«Reintentar con más tiempo»** (duplica la espera). En operaciones que modifican BOSGAME, el aviso recuerda comprobar el estado antes de repetir.
+- Si la sesión se cae, aparece un **banner** «Se perdió la sesión con BOSGAME» con el botón **Reconectar**; las operaciones pendientes de sincronizar no se pierden.
 
 ## 5. Funciones
 
@@ -76,7 +82,11 @@ Los estados combinan símbolo, texto y color: **✔ Verificado** (ejecutada y co
 ### 5.1 Panel principal
 ![Panel principal](capturas/01_panel.png)
 
-Estado de BOSGAME (equipo, dirección, usuario y si es administrador, sistema, PowerShell), resumen de CPU, RAM y disco del sistema (acciones 6–8) y las operaciones de la sesión.
+Estado de BOSGAME (equipo, dirección, usuario y si es administrador, sistema, PowerShell), resumen de CPU, RAM y disco del sistema y las operaciones de la sesión.
+
+- **Actualizar automáticamente cada N s** (activado, 15 s por defecto): lecturas en vivo de CPU, RAM y disco en una sola llamada, con la tendencia de la CPU. Son lecturas silenciosas: **no se registran** en el historial y se pausan sin conexión o con otra sección a la vista.
+- **Actualizar resumen** sí registra las acciones 6, 7 y 8.
+- En la cabecera: el **tema** (Claro, Oscuro o Según Windows; el informe HTML siempre es claro) y el estado del **historial en BOSGAME** («al día» o «N pendientes»).
 
 ### 5.2 Monitoreo (acciones 5–9)
 ![CPU y RAM](capturas/03_monitoreo_cpu_ram.png)
@@ -92,9 +102,9 @@ Estado de BOSGAME (equipo, dirección, usuario y si es administrador, sistema, P
 ![Puertos TCP](capturas/04_puertos.png)
 
 - **Red (10)**: interfaces, IP, máscara/prefijo, MAC, puerta de enlace, DNS y DHCP; marca la interfaz por la que llega la sesión.
-- **Conectividad (11)**: ICMP, prueba TCP al puerto SSH y, con sesión, un comando por SSH; cada uno con su método y tiempo. **Un ping sin respuesta no significa que BOSGAME esté apagado** (el firewall puede filtrar ICMP).
+- **Conectividad (11)**: ICMP, prueba TCP al puerto SSH y, con sesión, un comando por SSH; cada uno con su método y tiempo, y un **veredicto** con color: verde (responde por todos los métodos), ámbar (accesible por TCP/SSH con el ping filtrado) o rojo (sin respuesta). **Un ping sin respuesta no significa que BOSGAME esté apagado**: Windows bloquea ICMP por defecto. Para permitirlo en BOSGAME: `New-NetFirewallRule -DisplayName "CoreSync ICMPv4 eco" -Protocol ICMPv4 -IcmpType 8 -Direction Inbound -Action Allow`.
 - **Puertos TCP (12)**: examina **solo** el rango autorizado. *Aceptado* = completó la conexión; *rechazado* = BOSGAME respondió con RST; *indeterminado* = sin respuesta (no prueba nada). Con sesión se contrasta con los puertos en escucha dentro de BOSGAME.
-- **Servicios (13, 14)**: estado real de los servicios configurados (nunca se deduce por el puerto). Iniciar, detener y reiniciar **solo** el servicio de práctica autorizado; se comprueba el estado posterior y se indica qué operaciones se demostraron.
+- **Servicios (13, 14)**: estado real de los servicios elegidos (nunca se deduce por el puerto). **«Elegir servicios…»** muestra todos los servicios de BOSGAME con buscador y casillas (también se puede añadir uno por nombre). Iniciar, detener y reiniciar **solo** el servicio de práctica autorizado; se comprueba el estado posterior y se indica qué operaciones se demostraron.
 
 ### 5.4 Puerto de práctica (acción 15)
 ![Puerto de práctica](capturas/05_puerto_practica.png)
@@ -115,22 +125,27 @@ Para ensayar: en BOSGAME, como administrador, `.\servicio_practica.ps1 -Accion I
 ### 5.5 Archivos y mantenimiento (acciones 16–23 y 25)
 ![Transferencia](capturas/06_archivos_transferencia.png)
 
-- **Explorador (16–20)**: navegar por la carpeta personal (doble clic para entrar), crear subcarpetas (si existe, se informa sin tocarla), **enviar** y **descargar** con indicadores reales (bytes, %, velocidad actual y media, tiempo, tiempo restante, estado y tiempos de conexión/transferencia/verificación), y **copiar** dentro de BOSGAME (si el nombre existe: sobrescribir o crear `archivo (1).ext`). Todas las rutas se validan en el cliente y en BOSGAME; no se siguen enlaces que salgan de la carpeta.
+- **Explorador (16–20)**: navegar por la carpeta personal (doble clic para entrar), crear subcarpetas (si existe, se informa sin tocarla), **enviar** y **descargar** con indicadores reales (bytes, %, velocidad actual y media, tiempo, tiempo restante, estado y tiempos de conexión/transferencia/verificación), y **copiar** dentro de BOSGAME (si el nombre existe: sobrescribir o crear `archivo (1).ext`). Todas las rutas se validan en el cliente y en BOSGAME; no se siguen enlaces que salgan de la carpeta. Los listados se leen por **SFTP** (sin arrancar PowerShell), así que navegar es casi inmediato; las carpetas muestran «—» como tamaño. Al enviar a `Respaldos` o `Restaurados` se avisa de que esas carpetas no entran en los respaldos.
   - Envío: se transfiere como `.part`, se compara SHA-256 y solo entonces se renombra. Pide confirmación antes de sobrescribir.
   - Descarga: va a `Documentos\CoreSync\Descargas`; un archivo que termina en `.part` es **incompleto**.
   - «Cancelar transferencia» interrumpe la copia y elimina el parcial.
 
 ![Respaldo y restauración](capturas/07_respaldo_restauracion.png)
 
-- **Respaldos (21–22)**: zip en `Respaldos` con manifiesto (fecha, origen y SHA-256 por archivo); `Respaldos` y `Restaurados` se excluyen siempre. La restauración va a `Restaurados\<id>` sin tocar los originales y compara archivo por archivo (coincide / difiere / falta / extra). Un zip modificado o dañado se rechaza.
+- **Respaldos (21–22)**: zip en `Respaldos` con manifiesto (fecha, origen y SHA-256 por archivo); `Respaldos` y `Restaurados` se excluyen siempre. La lista «Carpeta a respaldar» muestra las subcarpetas reales de la carpeta personal.
+  - **Vista previa**: qué archivos entrarán *ahora*. Un respaldo es una foto del momento: lo que se envíe después no entra. Si la carpeta está vacía se pide confirmación.
+  - **Ver contenido**: los archivos que guarda un respaldo ya creado, según su manifiesto.
+  - La restauración va a `Restaurados\<id>` sin tocar los originales y compara archivo por archivo (coincide / difiere / falta / extra). Además avisa de los archivos **añadidos o modificados en el origen después del respaldo** (no están en él). Un zip modificado o dañado se rechaza.
+  - **Devolver al origen** (después de una restauración verificada): copia los archivos restaurados a su carpeta original, por ejemplo un PDF borrado de `Temporales`. Solo copia los que faltan y comprueba su SHA-256 contra el manifiesto. Los que existen con otro contenido quedan como *conflicto* y solo se sobrescriben si lo eliges. Nunca borra nada del origen, y la copia de `Restaurados` se conserva.
 - **Temporales (23)**: analiza solo `Temporales`, muestra candidatos y tamaños; tras marcar y confirmar, borra y registra el espacio realmente liberado y los fallos.
-- **Ruta revelada (25)**: escribe la ruta que entregue el docente (admite espacios). Se lista en solo lectura, se descarga a `Documentos\CoreSync\Recuperados` y se comprueba que el original no cambió (hash, tamaño y fecha).
+- **Ruta revelada (25)**: escribe la ruta que entregue el docente (admite espacios). Se listan **carpetas y archivos** en solo lectura: doble clic en una carpeta para entrar y «Subir un nivel» para volver (nunca por encima de la unidad o del recurso compartido). El archivo elegido se descarga a `Documentos\CoreSync\Recuperados` y se comprueba que el original no cambió (hash, tamaño y fecha).
 
 ### 5.6 Historial e informes (acción 24)
 ![Historial](capturas/08_historial.png)
 
 - Cada operación se guarda en `Documentos\CoreSync\Historial\actividad.csv` con un `op_id` único, sin contraseñas, diferenciando *ejecutada* y *verificada*.
 - **Sincronizar con BOSGAME** añade a `actividad.csv` de la carpeta personal solo las filas que faltan (por `op_id`): nunca se duplica. Sin conexión las filas quedan **pendientes** y se suben al reconectar.
+- **Sincronización automática**: unos segundos después de cada operación, CoreSync sube sola lo pendiente (mismo mecanismo, sin duplicar y sin registrar filas propias). La cabecera indica si el historial de BOSGAME está al día.
 - **Guardar historial y generar informe** crea un informe HTML (resumen, matriz de las 25 acciones, errores, evidencias y operaciones) en local y en `Informes` de BOSGAME, verificado con SHA-256.
 
 ### 5.7 Acerca de
@@ -158,6 +173,10 @@ Autor, versión, propósito, compatibilidad, identidad visual y créditos con li
 | «La huella del equipo cambió» | BOSGAME reinstalado o equipo distinto | Verifícalo con el docente; si es legítimo, borra la línea de `%APPDATA%\CoreSync\known_hosts` |
 | «El equipo responde como …» | La IP apunta a otro equipo | Corrige la IP antes de operar |
 | «… requiere una cuenta administradora» | Usuario sin privilegios | Usa una cuenta del grupo Administradores de BOSGAME |
+| «El comando superó N s sin terminar» | BOSGAME lento u ocupado (PowerShell tarda en arrancar) | Pulsa «Reintentar con más tiempo» o sube «Espera de comandos» en Conexión y estudiante |
+| «Se perdió la sesión con BOSGAME» | Red caída, equipo reiniciado o `sshd` detenido | Pulsa «Reconectar» en el banner; usa «Probar conexión» para ver en qué etapa falla |
+| La carga de CPU de prueba no termina o BOSGAME responde lento | Procesos de carga vivos | Pulsa **Detener carga** (Monitoreo → CPU y RAM). Los procesos de carga corren con prioridad baja y se autodetienen al acabar su tiempo. Si la aplicación no responde, ver «Detener la carga a mano» más abajo |
+| «El PID N ya no existe» (acción 15, opción 4) | El servicio se detuvo o reinició y cambió de PID | Pulsa «Detectar PID» y vuelve a ver la instrucción |
 | Puerto «indeterminado» | El firewall descarta paquetes | No prueba cierre ni apertura; contrástalo con la sesión SSH (columna «Escucha en BOSGAME») |
 | «El puerto volvió a abrirse con el PID …» | El servicio reinicia el proceso | Detén el servicio de práctica (opción 3) |
 | «Ya existe … No se sobrescribió» | Nombre existente | Acepta sobrescribir o cambia el nombre |
@@ -177,3 +196,13 @@ Autor, versión, propósito, compatibilidad, identidad visual y créditos con li
 - **Transferencia e integridad**: se mide la transferencia real con el callback de SFTP y se compara SHA-256 en ambos extremos.
 - **Respaldo y restauración**: el respaldo guarda un manifiesto con hashes; la restauración se valida contra él archivo por archivo.
 - **Permisos y elevación**: por SSH una cuenta administradora obtiene un token elevado; una cuenta estándar no puede administrar servicios y CoreSync lo indica.
+
+### Detener la carga a mano
+El shell remoto de OpenSSH en Windows es `cmd.exe`: si el comando lleva `|` hay que enviarlo **codificado**. Desde PowerShell en su equipo:
+
+```powershell
+$c = @'
+Get-CimInstance Win32_Process | Where-Object CommandLine -like '*CoreSyncCarga*' | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
+'@
+ssh usuario@IP ("powershell -NoProfile -EncodedCommand " + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($c)))
+```
