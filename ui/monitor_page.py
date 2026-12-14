@@ -65,14 +65,19 @@ class CpuRamTab(ConnectedSection):
         self.auto.toggled.connect(self._toggle_auto)
         self.load_secs = QSpinBox(); self.load_secs.setRange(5, 120); self.load_secs.setValue(20); self.load_secs.setSuffix(" s")
         self.btn_load = QPushButton("Generar carga de prueba"); self.btn_load.clicked.connect(self.start_load)
+        self.btn_stop_load = QPushButton("Detener carga"); self.btn_stop_load.setProperty("danger", True)
+        self.btn_stop_load.setToolTip("Termina en BOSGAME los procesos de carga de CoreSync (solo los marcados como carga de prueba).")
+        self.btn_stop_load.clicked.connect(self.stop_load)
         self.load_status = StatusBadge(); self.load_status.set_status("no ejecutado", "Sin carga activa")
+        self.load_timer = QTimer(self); self.load_timer.setInterval(1000); self.load_timer.timeout.connect(self._load_tick)
+        self._load_left = 0
         self.history = make_table(["Hora (BOSGAME)", "CPU %", "Intervalo", "Tipo"])
         self.history.setMaximumHeight(220)
         g_cpu = QGroupBox("Uso de CPU · fuente: Win32_PerfRawData_PerfOS_Processor (_Total), dos muestras")
         cl = QVBoxLayout(g_cpu)
         row = QHBoxLayout(); row.addWidget(self.cpu_value); row.addWidget(self.cpu_info, 1); cl.addLayout(row)
         row2 = QHBoxLayout(); row2.addWidget(self.btn_cpu); row2.addWidget(self.auto); row2.addStretch(); cl.addLayout(row2)
-        row3 = QHBoxLayout(); row3.addWidget(QLabel("Duración")); row3.addWidget(self.load_secs); row3.addWidget(self.btn_load)
+        row3 = QHBoxLayout(); row3.addWidget(QLabel("Duración")); row3.addWidget(self.load_secs); row3.addWidget(self.btn_load); row3.addWidget(self.btn_stop_load)
         row3.addWidget(self.load_status, 1); cl.addLayout(row3)
         cl.addWidget(self.history)
         # RAM
@@ -89,6 +94,7 @@ class CpuRamTab(ConnectedSection):
         ram_row = QHBoxLayout(); ram_row.addWidget(self.btn_ram); ram_row.addStretch(); f.addRow(ram_row)
 
         self.remote_buttons += [self.btn_cpu, self.btn_load, self.btn_ram]
+        self.btn_stop_load.setEnabled(False)
         top = QHBoxLayout(); top.addWidget(QLabel("Última consulta:")); top.addWidget(self.status, 1)
         lay = QVBoxLayout(self); lay.addLayout(top); lay.addWidget(g_cpu, 3); lay.addWidget(g_ram, 2)
 
@@ -104,6 +110,8 @@ class CpuRamTab(ConnectedSection):
             self.auto.setChecked(False)
         if self._load_running:
             self.btn_load.setEnabled(False)
+        # «Detener carga» solo hace falta con una carga activa y NO depende de que otra operación esté en curso.
+        self.btn_stop_load.setEnabled(self._load_running and self.session.connected)
 
     # CPU manual (registrada)
     def measure_cpu(self) -> None:
@@ -154,22 +162,49 @@ class CpuRamTab(ConnectedSection):
         secs = self.load_secs.value()
         self._load_running = True
         self.btn_load.setEnabled(False)
-        self.load_status.set_status("ejecutado", f"Carga activa en BOSGAME durante {secs} s…")
+        self._load_left = secs
+        self.load_timer.start()
+        self._load_tick()
         # Medición automática para ver la variación mientras dura la carga.
         self.auto.setChecked(True)
-        run_async(monitor.generate_cpu_load, self.session, secs, on_done=self._load_done, on_fail=self._load_fail)
+        self._on_connection()
+        run_async(monitor.generate_cpu_load, self.session, secs, on_done=self._load_done, on_fail=self._load_fail,
+                  label=f"Generando carga de CPU en BOSGAME ({secs} s)…")
+
+    def _load_tick(self) -> None:
+        if self._load_left > 0:
+            self.load_status.set_status("ejecutado", f"Carga activa en BOSGAME: quedan ~{self._load_left} s "
+                                        "(el arranque de los procesos puede tardar). «Detener carga» la termina.")
+            self._load_left -= 1
+        else:
+            self.load_status.set_status("ejecutado", "Esperando a que BOSGAME confirme el fin de la carga… "
+                                        "Si no responde, pulsa «Detener carga».")
+
+    def stop_load(self) -> None:
+        self.btn_stop_load.setEnabled(False)
+        self.load_status.set_status("advertencia", "Deteniendo la carga…")
+        run_async(monitor.stop_cpu_load, self.session, on_done=self._stopped, on_fail=self._load_fail,
+                  label="Deteniendo la carga de CPU…")
+
+    def _stopped(self, op: OpResult) -> None:
+        self._end_load()
+        self.load_status.set_status("error" if op.error else op.status, op.error or op.message)
+
+    def _end_load(self) -> None:
+        self._load_running = False
+        self.load_timer.stop()
+        self.btn_load.setEnabled(self.session.connected)
+        self.btn_stop_load.setEnabled(False)
 
     def _load_done(self, op: OpResult) -> None:
-        self._load_running = False
-        self.btn_load.setEnabled(self.session.connected)
+        self._end_load()
         if op.error:
             self.load_status.set_status("error", f"Carga fallida: {op.error}")
         else:
             self.load_status.set_status(op.status, op.message)
 
     def _load_fail(self, e: Exception) -> None:
-        self._load_running = False
-        self.btn_load.setEnabled(self.session.connected)
+        self._end_load()
         self.load_status.set_status("error", f"Carga fallida: {e}")
 
     def show_ram(self, op: OpResult) -> None:

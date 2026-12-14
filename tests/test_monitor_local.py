@@ -55,3 +55,25 @@ def test_processes_and_cpu_load_marker(tmp_path, local_ps):
     assert len(tests) == 2
     assert all((p["cpu_pct"] or 0) > 0 for p in tests)
     assert load["op"].verified, load["op"].error
+
+
+def test_stop_cpu_load_ends_the_load_early_and_only_touches_marked_processes(tmp_path, local_ps):
+    import subprocess, time
+    s = make_session(tmp_path, local_ps)
+    other = subprocess.Popen(["powershell.exe", "-NoProfile", "-Command", "Start-Sleep 60"])   # no es carga: no se toca
+    load = {}
+    th = threading.Thread(target=lambda: load.setdefault("op", monitor.generate_cpu_load(s, seconds=60, max_procs=2)))
+    t0 = time.perf_counter()
+    try:
+        th.start()
+        time.sleep(6)                                    # deja arrancar los procesos de carga
+        stop = monitor.stop_cpu_load(s)
+        assert stop.verified, stop.error
+        assert stop.message.startswith(("1 proceso", "2 proceso"))
+        th.join(40)
+        assert not th.is_alive() and time.perf_counter() - t0 < 50    # la carga terminó mucho antes de 60 s
+        assert other.poll() is None                      # el proceso ajeno sigue vivo
+        again = monitor.stop_cpu_load(s)
+        assert again.verified and "No había procesos" in again.message
+    finally:
+        other.kill(); other.wait(10)

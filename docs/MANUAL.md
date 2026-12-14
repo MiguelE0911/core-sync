@@ -166,6 +166,7 @@ Autor, versión, propósito, compatibilidad, identidad visual y créditos con li
 | «… requiere una cuenta administradora» | Usuario sin privilegios | Usa una cuenta del grupo Administradores de BOSGAME |
 | «El comando superó N s sin terminar» | BOSGAME lento u ocupado (PowerShell tarda en arrancar) | Pulsa «Reintentar con más tiempo» o sube «Espera de comandos» en Conexión y estudiante |
 | «Se perdió la sesión con BOSGAME» | Red caída, equipo reiniciado o `sshd` detenido | Pulsa «Reconectar» en el banner; usa «Probar conexión» para ver en qué etapa falla |
+| La carga de CPU de prueba no termina o BOSGAME responde lento | Procesos de carga vivos | Pulsa **Detener carga** (Monitoreo → CPU y RAM). Los procesos de carga corren con prioridad baja y se autodetienen al acabar su tiempo. Manual, desde su equipo: `ssh usuario@IP "powershell -NoProfile -Command Get-CimInstance Win32_Process \| Where-Object CommandLine -like '*CoreSyncCarga*' \| ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"` |
 | «El PID N ya no existe» (acción 15, opción 4) | El servicio se detuvo o reinició y cambió de PID | Pulsa «Detectar PID» y vuelve a ver la instrucción |
 | Puerto «indeterminado» | El firewall descarta paquetes | No prueba cierre ni apertura; contrástalo con la sesión SSH (columna «Escucha en BOSGAME») |
 | «El puerto volvió a abrirse con el PID …» | El servicio reinicia el proceso | Detén el servicio de práctica (opción 3) |

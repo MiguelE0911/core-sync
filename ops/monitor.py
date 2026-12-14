@@ -112,11 +112,13 @@ def cpu_usage(session: Session, record: bool = True) -> OpResult:
 
 
 def _cpu_load_body(seconds: int, max_procs: int) -> str:
-    # Un bucle activo por procesador lógico (con tope). El marcador en la línea de
-    # comandos permite identificar estos procesos en la acción 9.
+    # Un bucle activo por procesador lógico (con tope). El marcador en la línea de comandos permite
+    # identificar estos procesos en la acción 9 y detenerlos (stop_cpu_load). Los bucles corren con
+    # prioridad BAJA: suben la CPU al 100 % pero ceden ante cualquier otro comando, así que BOSGAME
+    # (y la propia sesión SSH) siguen respondiendo durante la carga.
     return f"""
 $n = [Math]::Min([Environment]::ProcessorCount, {ps_int(max_procs)})
-$loop = '$end=(Get-Date).AddSeconds({ps_int(seconds)});while((Get-Date) -lt $end){{}};#{TEST_MARKER}'
+$loop = '[Diagnostics.Process]::GetCurrentProcess().PriorityClass=''BelowNormal'';$end=(Get-Date).AddSeconds({ps_int(seconds)});while((Get-Date) -lt $end){{}};#{TEST_MARKER}'
 $procs = @(1..$n | ForEach-Object {{
     Start-Process -FilePath powershell.exe -ArgumentList '-NoProfile', '-Command', $loop -WindowStyle Hidden -PassThru
 }})
@@ -129,16 +131,47 @@ $restantes | Stop-Process -Force -ErrorAction SilentlyContinue
 
 
 def generate_cpu_load(session: Session, seconds: int = 20, max_procs: int = 16) -> OpResult:
-    """Genera carga de prueba en BOSGAME. Bloquea el hilo de trabajo durante `seconds`."""
+    """Genera carga de prueba en BOSGAME. Bloquea el hilo de trabajo durante `seconds` (o hasta que se detenga)."""
     seconds = max(3, min(int(seconds), 120))
     op = OpResult(6, "Generar carga de CPU de prueba",
-                  params={"segundos": seconds, "max_procesos": max_procs, "marcador": TEST_MARKER})
+                  params={"segundos": seconds, "max_procesos": max_procs, "marcador": TEST_MARKER,
+                          "prioridad": "baja"})
     if run_body(session, op, _cpu_load_body(seconds, max_procs), timeout_s=seconds + 60):
         d = op.data or {}
         op.verified = len(as_list(d.get("pids"))) == d.get("procesos")
         op.message = (f"{d.get('procesos')} procesos de carga (PID {', '.join(map(str, as_list(d.get('pids'))))}) "
                       f"durante {seconds} s; todos finalizados.")
+    elif op.timed_out:
+        # El proceso que lanzó la carga ya no responde: no se deja la CPU saturada.
+        stop_cpu_load(session, record=False)
     return session.record(op)
+
+
+def _stop_load_body() -> str:
+    return f"""
+$marca = '*;#{TEST_MARKER}*'
+$antes = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object {{ $_.CommandLine -like $marca -and $_.ProcessId -ne $PID }})
+$antes | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }}
+Start-Sleep -Milliseconds 500
+$quedan = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" |
+    Where-Object {{ $_.CommandLine -like $marca -and $_.ProcessId -ne $PID }})
+[pscustomobject]@{{ terminados = @($antes | ForEach-Object {{ $_.ProcessId }}); quedan = $quedan.Count }}
+"""
+
+
+def stop_cpu_load(session: Session, record: bool = True) -> OpResult:
+    """Detiene la carga de prueba: termina SOLO los procesos con el marcador de CoreSync (nada más)."""
+    op = OpResult(6, "Detener carga de CPU de prueba", params={"marcador": TEST_MARKER})
+    if run_body(session, op, _stop_load_body(), timeout_s=60):
+        d = op.data or {}
+        killed = as_list(d.get("terminados"))
+        op.verified = not d.get("quedan")
+        op.message = (f"{len(killed)} proceso(s) de carga terminados (PID {', '.join(map(str, killed))})."
+                      if killed else "No había procesos de carga en ejecución.")
+        if not op.verified:
+            op.message += f" Quedan {d.get('quedan')} sin terminar."
+    return session.record(op) if record else op.finish()
 
 
 # -- Acción 7 ---------------------------------------------------------------
