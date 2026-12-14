@@ -54,7 +54,7 @@ def set_dark_title_bar(widget: QWidget, dark: bool) -> None:
 
 # -- cabecera ----------------------------------------------------------------------------------
 class Header(QWidget):
-    """Título de la sección, chips de contexto (estudiante, equipo, IP, sesión), conexión e historial."""
+    """Título de la sección, chips de contexto (operador, equipo, IP, sesión), conexión e historial."""
 
     def __init__(self, session: Session):
         super().__init__()
@@ -93,7 +93,7 @@ class Header(QWidget):
 
     def refresh(self, *_args) -> None:
         s, c = self.session.config.student, self.session.config.connection
-        student = f"{s.full_name} ({s.student_id})" if s.complete else "Estudiante sin registrar"
+        student = f"{s.full_name} ({s.student_id})" if s.complete else "Operador sin registrar"
         host = self.session.remote.computer_name or c.host_name or "—"
         self.ctx.setText(f"{student}   ·   {host}   ·   {c.address or 'sin IP'}:{c.port}   ·   "
                          f"Sesión {self.session.session_id}")
@@ -492,7 +492,7 @@ class MainWindow(QMainWindow):
         self.dashboard = DashboardPage(session)
         pages = [
             ("Panel principal", "home", self.dashboard),
-            ("Conexión y estudiante", "connect", self.connection_page),
+            ("Conexión y operador", "connect", self.connection_page),
             ("Monitoreo", "pulse", MonitorPage(session)),
             ("Red y servicios", "network", NetworkPage(session)),
             ("Archivos y mantenimiento", "folder", FilesPage(session)),

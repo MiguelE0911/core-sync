@@ -1,6 +1,6 @@
 """Acción 15: diagnosticar, cerrar y restaurar el puerto de práctica.
 
-Menú de instrucciones (la aplicación NO elige la solución; el estudiante elige
+Menú de instrucciones (la aplicación NO elige la solución; el operador elige
 y la interfaz muestra la instrucción exacta antes de ejecutarla):
   1 Consultar puertos en escucha
   2 Consultar proceso o servicio (por PID o por nombre)
@@ -537,7 +537,7 @@ def _valid_pid(pid) -> int:
 
 def _require_service(service: str) -> str:
     if not service:
-        raise LabConfigError("No hay servicio de práctica autorizado. Configúralo en 'Conexión y estudiante'.")
+        raise LabConfigError("No hay servicio de práctica autorizado. Configúralo en 'Conexión y operador'.")
     return services.validate_service_name(service)
 
 

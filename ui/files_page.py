@@ -152,7 +152,7 @@ class ExplorerTab(ConnectedSection):
         try:
             base = self.session.personal_root
         except ValueError:
-            base = "(registra el identificador del estudiante)"
+            base = "(registra el identificador del operador)"
         self.where.setText(f"<b>BOSGAME:</b> {base}{chr(92) + self.rel if self.rel else ''}")
 
     def refresh(self) -> None:
@@ -537,7 +537,7 @@ class CleanupTab(ConnectedSection):
         self.table.itemChanged.connect(lambda *_: self._update_selection())
         self.result = QLabel(); self.result.setWordWrap(True)
         self.results = make_table(["Archivo", "Bytes", "Resultado", "Error"], "Aquí aparecerá el resultado de cada borrado.", "delete")
-        note = QLabel("Solo se examina la carpeta Temporales del estudiante. Nada se borra sin selección y "
+        note = QLabel("Solo se examina la carpeta Temporales de la carpeta personal. Nada se borra sin selección y "
                       "confirmación; el espacio liberado se mide en BOSGAME (antes y después).")
         note.setObjectName("muted"); note.setWordWrap(True)
         top = QHBoxLayout(); top.addWidget(self.btn_scan); top.addWidget(self.all); top.addWidget(self.selection, 1)
@@ -624,7 +624,7 @@ class CleanupTab(ConnectedSection):
 class RevealedTab(ConnectedSection):
     def __init__(self, session: Session):
         super().__init__(session)
-        self.path = QLineEdit(); self.path.setPlaceholderText("Ruta entregada por el docente, p. ej. C:\\Datos del curso\\Entrega")
+        self.path = QLineEdit(); self.path.setPlaceholderText("Ruta de origen en BOSGAME, p. ej. C:\\Datos compartidos\\Entrega")
         self.btn_list = fluent.button("Listar", "search", "accent")
         self.btn_up = fluent.button("Subir un nivel", "up")
         self.btn_get = fluent.button("Recuperar seleccionado", "download")
@@ -637,7 +637,7 @@ class RevealedTab(ConnectedSection):
         self.btn_up.clicked.connect(lambda: self.go_up())
         self.btn_get.clicked.connect(lambda: self.get())
         self.remote_buttons += [self.btn_list, self.btn_up, self.btn_get]
-        self.table = make_table(["Nombre", "Tipo", "Tamaño", "Modificado", "Solo lectura"], "Escribe la ruta que entregó el docente y pulsa «Listar».", "folder")
+        self.table = make_table(["Nombre", "Tipo", "Tamaño", "Modificado", "Solo lectura"], "Escribe la ruta de origen en BOSGAME y pulsa «Listar».", "folder")
         self.table.cellDoubleClicked.connect(self._open_row)
         self.info = QLabel(); self.info.setWordWrap(True)
         self.selected = selection_label()

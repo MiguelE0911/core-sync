@@ -1,7 +1,7 @@
 """Validación de identificadores, nombres y rutas remotas (Windows).
 
 Toda ruta que la app construye para BOSGAME pasa por aquí. Reglas:
-- El identificador del estudiante no admite separadores ni secuencias que
+- El identificador del operador no admite separadores ni secuencias que
   permitan salir de la carpeta asignada.
 - Cualquier ruta efectiva debe quedar dentro de la carpeta personal
   (se comprueba también en el lado remoto con [IO.Path]::GetFullPath).

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import json
 
-from PySide6.QtCore import QUrl, Qt
+from PySide6.QtCore import QTimer, QUrl, Qt
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (
     QComboBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSplitter, QTableWidgetItem,
@@ -29,7 +29,7 @@ class HistoryPage(ConnectedSection):
                ("error", "✖ Error"), ("pendiente", "↑ Pendiente de subir")]
     DETAIL = [("op_id", "Operación (op_id)"), ("nombre_accion", "Acción"), ("resultado", "Resultado"),
               ("ejecutada", "Ejecutada"), ("verificada", "Verificada"), ("inicio", "Inicio"), ("fin", "Fin"),
-              ("zona_horaria", "Zona horaria"), ("estudiante", "Estudiante"), ("equipo", "Equipo"),
+              ("zona_horaria", "Zona horaria"), ("estudiante", "Operador"), ("equipo", "Equipo"),
               ("sesion", "Sesión"), ("origen", "Origen"), ("destino", "Destino"), ("mensaje", "Mensaje"),
               ("error", "Error"), ("evidencia", "Evidencia")]
 
@@ -73,10 +73,15 @@ class HistoryPage(ConnectedSection):
 
         self.table = make_table([label for _, label in self.COLS], "No hay operaciones que coincidan con el filtro.", "history")
         self.table.itemSelectionChanged.connect(self._show_detail)
+        # Columnas ajustadas UNA vez por recarga (ResizeToContents recalculaba con cada celda: con cientos
+        # de operaciones la ventana se congelaba durante la sincronización o el informe).
         hh = self.table.horizontalHeader()
         hh.setStretchLastSection(False)
         for c in range(len(self.COLS)):
-            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Stretch if c == 2 else QHeaderView.ResizeMode.ResizeToContents)
+            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Stretch if c == 2 else QHeaderView.ResizeMode.Interactive)
+        self._reload_timer = QTimer(self); self._reload_timer.setSingleShot(True); self._reload_timer.setInterval(150)
+        self._reload_timer.timeout.connect(self.reload)
+        self._dirty = False
         self._shown: list[dict] = []
         self._last_report: Path | None = None
 
@@ -126,8 +131,8 @@ class HistoryPage(ConnectedSection):
         lay = QVBoxLayout(self); lay.setSpacing(10)
         lay.addLayout(top); lay.addLayout(state); lay.addWidget(self.info); lay.addLayout(row); lay.addWidget(split, 1)
 
-        session.operation_recorded.connect(self.reload)
-        session.config_changed.connect(self.reload)
+        session.operation_recorded.connect(lambda *_: self.schedule_reload())
+        session.config_changed.connect(lambda *_: self.schedule_reload())
         session.connection_changed.connect(self._auto_sync)
         self.reload()
         self._on_connection()
@@ -156,6 +161,19 @@ class HistoryPage(ConnectedSection):
         return not text or text in " ".join(r.values()).lower()
 
     # -- datos ------------------------------------------------------------------
+    def schedule_reload(self) -> None:
+        """Agrupa las recargas (varias operaciones seguidas = una sola) y no recarga si la sección no está a la vista."""
+        if self.isVisible():
+            self._reload_timer.start()
+        else:
+            self._dirty = True
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        if self._dirty:
+            self._dirty = False
+            self.reload()
+
     def reload(self, *_args) -> None:
         rows = self.session.log.rows()
         pending = set(self.session.log.pending_ids())
@@ -163,6 +181,7 @@ class HistoryPage(ConnectedSection):
         keep = self._current["op_id"] if self._current else None
         self._shown = [r for r in reversed(rows) if self._matches(r, pending, text)]
         self.table.blockSignals(True)
+        self.table.setUpdatesEnabled(False)
         self.table.setRowCount(len(self._shown))
         select = -1
         for i, r in enumerate(self._shown):
@@ -184,6 +203,10 @@ class HistoryPage(ConnectedSection):
                 else:
                     item = QTableWidgetItem(r.get(key, ""))
                 self.table.setItem(i, c, item)
+        for c in range(len(self.COLS)):
+            if c != 2:
+                self.table.resizeColumnToContents(c)
+        self.table.setUpdatesEnabled(True)
         self.table.blockSignals(False)
         if select >= 0:
             self.table.selectRow(select)

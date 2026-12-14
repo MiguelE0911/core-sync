@@ -1,4 +1,4 @@
-"""Sección 'Conexión y estudiante': acciones 1, 2, 3 y 4."""
+"""Sección 'Conexión y operador': acciones 1, 2, 3 y 4."""
 from __future__ import annotations
 
 from pydantic import ValidationError
@@ -133,7 +133,7 @@ class ConnectionPage(QWidget):
         f2.addRow("", self.remember)
         c_cred.add(f2)
 
-        c_student = fluent.Card("Estudiante", "Identifica cada operación y define tu carpeta personal en BOSGAME.", "person")
+        c_student = fluent.Card("Operador", "Quien ejecuta y firma cada operación; define su carpeta personal en BOSGAME.", "person")
         f3 = form()
         _row(f3, "Nombre completo", self.full_name, help_for("full_name"))
         _row(f3, "Grupo", self.group, help_for("group"))
@@ -150,7 +150,7 @@ class ConnectionPage(QWidget):
         _row(f4, "Puerto de práctica", self.practice_port)
         _row(f4, "Servicios a consultar", self.services, help_for("services_to_query"))
         c_lab = fluent.Card()
-        c_lab.add(Collapsible("Parámetros del laboratorio", "los entrega el docente", "settings", lab_body, True))
+        c_lab.add(Collapsible("Parámetros del laboratorio", "definidos por el administrador", "settings", lab_body, True))
 
         adv_body = QWidget(); f5 = form(); adv_body.setLayout(f5)
         _row(f5, "Espera de conexión", self.timeout)
@@ -237,7 +237,7 @@ class ConnectionPage(QWidget):
 
     def _validate_live(self) -> None:
         """Marca en rojo los campos inválidos y explica por qué, mientras se escribe.
-        Cada bloque (conexión, laboratorio, estudiante) se valida por separado para mostrar todos los errores."""
+        Cada bloque (conexión, laboratorio, operador) se valida por separado para mostrar todos los errores."""
         errors: dict[str, str] = {}
         checks = (
             lambda: ConnectionConfig(host_name=self.host_name.text().strip(), address=self.address.text(),
@@ -340,7 +340,7 @@ class ConnectionPage(QWidget):
                 self.password.text() or load_password(self.session.config.connection)))
             self.feed.add_op(op)
             toast.show("ok" if not op.error else "error", "Configuración guardada" if not op.error else op.action_name,
-                       op.error or "Los datos de conexión, laboratorio y estudiante quedaron guardados.")
+                       op.error or "Los datos de conexión, laboratorio y operador quedaron guardados.")
 
     def on_connect_toggle(self) -> None:
         if self.session.connected:
@@ -487,7 +487,7 @@ class ConnectionPage(QWidget):
         self.btn_test.setEnabled(not self._busy)
         self.btn_prepare.setEnabled(ready)
         self.btn_identify.setEnabled(ready)
-        tip = "" if ready else "Requiere conexión activa y datos completos del estudiante (guardados)."
+        tip = "" if ready else "Requiere conexión activa y datos completos del operador (guardados)."
         self.btn_prepare.setToolTip(tip); self.btn_identify.setToolTip(tip)
 
     def log(self, text: str) -> None:

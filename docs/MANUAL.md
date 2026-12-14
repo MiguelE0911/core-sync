@@ -58,13 +58,13 @@ Get-NetFirewallRule -Name *OpenSSH* | Select Name, Enabled
 
 ## 4. Primer uso
 
-![Conexión y estudiante](capturas/02_conexion.png)
+![Conexión y operador](capturas/02_conexion.png)
 
 Al abrir CoreSync aparece una **pantalla de inicio** con el logo mientras se prepara la ventana.
 
-1. **Conexión y estudiante** (acción 1): la pantalla está organizada en tarjetas. En **Equipo remoto** y **Credenciales** escribe el nombre esperado (`BOSGAME`), la IP, el puerto SSH, el usuario y la contraseña (el icono del ojo la muestra u oculta). Marca «Guardar contraseña…» si quieres que se guarde en el **Administrador de credenciales de Windows**; nunca se guarda en archivos. Los campos se **validan mientras escribes**: un dato inválido se marca en rojo con la explicación debajo, y «Guardar» y «Conectar» se desactivan hasta corregirlo.
-2. Completa los **parámetros del laboratorio** que entrega el docente (tarjeta plegable): carpeta base, rango TCP autorizado, servicio y puerto de práctica, servicios a consultar. Los tiempos de espera están en **Avanzado**. Nada de esto está fijado en el código.
-3. Completa **Estudiante** (nombre, grupo, identificador). La carpeta personal será `<carpeta base>\<identificador>`.
+1. **Conexión y operador** (acción 1): la pantalla está organizada en tarjetas. En **Equipo remoto** y **Credenciales** escribe el nombre esperado (`BOSGAME`), la IP, el puerto SSH, el usuario y la contraseña (el icono del ojo la muestra u oculta). Marca «Guardar contraseña…» si quieres que se guarde en el **Administrador de credenciales de Windows**; nunca se guarda en archivos. Los campos se **validan mientras escribes**: un dato inválido se marca en rojo con la explicación debajo, y «Guardar» y «Conectar» se desactivan hasta corregirlo.
+2. Completa los **parámetros del laboratorio** definidos por el administrador (tarjeta plegable): carpeta base, rango TCP autorizado, servicio y puerto de práctica, servicios a consultar. Los tiempos de espera están en **Avanzado**. Nada de esto está fijado en el código.
+3. Completa **Operador** (nombre, grupo, identificador): identifica a quien ejecuta y firma cada operación. La carpeta personal será `<carpeta base>\<identificador>`.
 4. **Guardar configuración** → queda registrada como acción 1 (se relee y se comprueba).
 5. **Probar conexión** (opcional, acción 3): comprueba por etapas dirección, puerto TCP, SSH y huella, usuario y contraseña, PowerShell remoto (nombre del equipo y privilegios) y carpeta base, **sin abrir sesión** y con los datos del formulario aunque no estén guardados. Cada etapa indica qué corregir.
 6. **Conectar** (acción 3). La primera vez se muestra la huella SHA-256 del servidor: compárala con la de BOSGAME antes de aceptarla. Si el equipo responde con otro nombre, CoreSync lo advierte.
@@ -72,13 +72,13 @@ Al abrir CoreSync aparece una **pantalla de inicio** con el logo mientras se pre
 
 Los botones **Conectar**, **Probar conexión** y **Guardar** están en la barra fija de abajo; el resultado de cada operación queda en el registro **Actividad** (clic en una entrada para ver el detalle).
 
-La cabecera muestra siempre estudiante, equipo, IP, sesión, estado de conexión y si el historial de BOSGAME está al día. En la parte inferior de la navegación está el equipo actual y el botón de **tema** (Claro, Oscuro o Según Windows; el informe HTML siempre es claro). CoreSync usa el estilo de Windows 11 y el **color de acento de Windows**.
+La cabecera muestra siempre operador, equipo, IP, sesión, estado de conexión y si el historial de BOSGAME está al día. En la parte inferior de la navegación está el equipo actual y el botón de **tema** (Claro, Oscuro o Según Windows; el informe HTML siempre es claro). CoreSync usa el estilo de Windows 11 y el **color de acento de Windows**.
 
 **Avisos y esperas**
 - Mientras una consulta u operación está en curso, una **barra de carga** bajo la cabecera muestra qué se hace y cuántos segundos lleva, y el botón que la lanzó muestra un **anillo de progreso**.
 - Las operaciones que cambian algo (enviar, copiar, respaldar, restaurar, limpiar, administrar el servicio, informes…) y todos los errores muestran un **aviso flotante** arriba a la derecha. Los de éxito se cierran solos; los de error se quedan hasta cerrarlos. Las consultas solo actualizan el estado de su sección.
 - Las tablas vacías indican qué botón pulsar para llenarlas.
-- **Espera de comandos** (Conexión y estudiante): tiempo mínimo que CoreSync espera la respuesta de cada comando en BOSGAME (60 s por defecto). Si se agota, aparece un aviso con **«Reintentar con más tiempo»** (duplica la espera). En operaciones que modifican BOSGAME, el aviso recuerda comprobar el estado antes de repetir.
+- **Espera de comandos** (Conexión y operador): tiempo mínimo que CoreSync espera la respuesta de cada comando en BOSGAME (60 s por defecto). Si se agota, aparece un aviso con **«Reintentar con más tiempo»** (duplica la espera). En operaciones que modifican BOSGAME, el aviso recuerda comprobar el estado antes de repetir.
 - Si la sesión se cae, aparece un **banner** «Se perdió la sesión con BOSGAME» con el botón **Reconectar**; las operaciones pendientes de sincronizar no se pierden.
 
 ## 5. Funciones
@@ -145,7 +145,7 @@ Para ensayar: en BOSGAME, como administrador, `.\servicio_practica.ps1 -Accion I
   - La restauración va a `Restaurados\<id>` sin tocar los originales y compara archivo por archivo (coincide / difiere / falta / extra). Además avisa de los archivos **añadidos o modificados en el origen después del respaldo** (no están en él). Un zip modificado o dañado se rechaza.
   - **Devolver al origen** (después de una restauración verificada): copia los archivos restaurados a su carpeta original, por ejemplo un PDF borrado de `Temporales`. Solo copia los que faltan y comprueba su SHA-256 contra el manifiesto. Los que existen con otro contenido quedan como *conflicto* y solo se sobrescriben si lo eliges. Nunca borra nada del origen, y la copia de `Restaurados` se conserva.
 - **Temporales (23)**: analiza solo `Temporales`, muestra candidatos y tamaños; tras marcar y confirmar, borra y registra el espacio realmente liberado y los fallos.
-- **Ruta revelada (25)**: escribe la ruta que entregue el docente (admite espacios). Se listan **carpetas y archivos** en solo lectura: doble clic en una carpeta para entrar y «Subir un nivel» para volver (nunca por encima de la unidad o del recurso compartido). El archivo elegido se descarga a `Documentos\CoreSync\Recuperados` y se comprueba que el original no cambió (hash, tamaño y fecha).
+- **Ruta revelada (25)**: escribe la ruta de origen en BOSGAME indicada por el administrador (admite espacios). Se listan **carpetas y archivos** en solo lectura: doble clic en una carpeta para entrar y «Subir un nivel» para volver (nunca por encima de la unidad o del recurso compartido). El archivo elegido se descarga a `Documentos\CoreSync\Recuperados` y se comprueba que el original no cambió (hash, tamaño y fecha).
 
 ### 5.6 Historial e informes (acción 24)
 ![Historial](capturas/08_historial.png)
@@ -178,10 +178,10 @@ Autor, versión, propósito, compatibilidad, identidad visual y créditos con li
 | «Sin respuesta dentro del tiempo de espera» | IP incorrecta, BOSGAME en otra red, firewall | Comprueba la IP con `ipconfig` en BOSGAME y usa la pestaña Conectividad; un ping fallido no implica equipo apagado |
 | «Conexión rechazada en el puerto 22» | `sshd` detenido o puerto distinto | En BOSGAME: `Get-Service sshd`, `Start-Service sshd`; revisa el puerto configurado |
 | «Autenticación rechazada» | Usuario o contraseña incorrectos | Revisa el usuario (`equipo\usuario` o cuenta local) y vuelve a escribir la contraseña |
-| «La huella del equipo cambió» | BOSGAME reinstalado o equipo distinto | Verifícalo con el docente; si es legítimo, borra la línea de `%APPDATA%\CoreSync\known_hosts` |
+| «La huella del equipo cambió» | BOSGAME reinstalado o equipo distinto | Verifícalo con el administrador del equipo; si es legítimo, borra la línea de `%APPDATA%\CoreSync\known_hosts` |
 | «El equipo responde como …» | La IP apunta a otro equipo | Corrige la IP antes de operar |
 | «… requiere una cuenta administradora» | Usuario sin privilegios | Usa una cuenta del grupo Administradores de BOSGAME |
-| «El comando superó N s sin terminar» | BOSGAME lento u ocupado (PowerShell tarda en arrancar) | Pulsa «Reintentar con más tiempo» o sube «Espera de comandos» en Conexión y estudiante |
+| «El comando superó N s sin terminar» | BOSGAME lento u ocupado (PowerShell tarda en arrancar) | Pulsa «Reintentar con más tiempo» o sube «Espera de comandos» en Conexión y operador |
 | «Se perdió la sesión con BOSGAME» | Red caída, equipo reiniciado o `sshd` detenido | Pulsa «Reconectar» en el banner; usa «Probar conexión» para ver en qué etapa falla |
 | La carga de CPU de prueba no termina o BOSGAME responde lento | Procesos de carga vivos | Pulsa **Detener carga** (Monitoreo → CPU y RAM). Los procesos de carga corren con prioridad baja y se autodetienen al acabar su tiempo. Si la aplicación no responde, ver «Detener la carga a mano» más abajo |
 | «El PID N ya no existe» (acción 15, opción 4) | El servicio se detuvo o reinició y cambió de PID | Pulsa «Detectar PID» y vuelve a ver la instrucción |
@@ -197,7 +197,7 @@ Autor, versión, propósito, compatibilidad, identidad visual y créditos con li
 
 ## 8. Fundamentos (para la defensa)
 
-- **Cliente y equipo remoto**: CoreSync corre en el portátil del estudiante; todos los comandos se ejecutan en BOSGAME por SSH (`powershell -EncodedCommand`). Solo las sondas de conectividad y puertos se miden desde el cliente, porque eso es lo que se quiere demostrar.
+- **Cliente y equipo remoto**: CoreSync corre en el equipo del operador; todos los comandos se ejecutan en BOSGAME por SSH (`powershell -EncodedCommand`). Solo las sondas de conectividad y puertos se miden desde el cliente, porque eso es lo que se quiere demostrar.
 - **Conectividad y autenticación**: llegar al puerto 22 (TCP aceptado) no implica credenciales válidas; son pasos distintos con mensajes distintos.
 - **Puerto y servicio / PID y proceso**: un puerto lo abre un proceso (PID); ese proceso puede pertenecer a un servicio. CoreSync relaciona puerto → PID → proceso → servicio con `Get-NetTCPConnection`, `Get-Process` y `Win32_Service`.
 - **Solicitada frente a comprobada**: «Ejecutado» significa que la instrucción se realizó; «Verificado» que además se comprobó el estado real (por ejemplo, el servicio quedó `Running` o el hash del archivo coincide).

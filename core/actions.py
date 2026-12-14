@@ -3,7 +3,7 @@ from __future__ import annotations
 
 ACTIONS: dict[int, tuple[str, str]] = {  # número → (nombre, grupo)
     1: ("Configurar acceso", "Base"),
-    2: ("Identificar al estudiante", "Base"),
+    2: ("Identificar al operador", "Base"),
     3: ("Conectar y desconectar", "Base"),
     4: ("Preparar la carpeta personal", "Base"),
     5: ("Consultar información del sistema", "Monitoreo"),

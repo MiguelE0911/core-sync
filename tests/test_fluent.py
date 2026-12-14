@@ -135,3 +135,31 @@ def test_busy_button_shows_and_restores(app, tmp_path):
             break
     app.processEvents()
     assert not sec.btn.property("busy") and sec.btn.icon().cacheKey() == original
+
+
+def test_history_reload_is_fast_with_many_operations(app, tmp_path):
+    """Regresión: con ResizeToContents la recarga tardaba ~30 s con 600 operaciones y congelaba la ventana."""
+    import time as _t
+    from records.activity import to_row
+    from ui.history_page import HistoryPage
+    s = _session(tmp_path)
+    for _ in range(500):
+        op = OpResult(16, "Explorar carpeta personal"); op.executed = op.verified = True; op.message = "x" * 60
+        op.finish()
+        s.log.append(to_row(op, s.session_id, "AMartinez", "Ana Martínez", "BOSGAME"))
+    page = HistoryPage(s); page.resize(1200, 700)
+    t0 = _t.perf_counter(); page.reload()
+    assert page.table.rowCount() == 500 and _t.perf_counter() - t0 < 3.0
+
+
+def test_history_reloads_are_coalesced(app, tmp_path):
+    from ui.history_page import HistoryPage
+    s = _session(tmp_path)
+    page = HistoryPage(s); page.show()
+    calls = []
+    page.reload = lambda *a: calls.append(1)  # type: ignore[method-assign]
+    page._reload_timer.timeout.disconnect(); page._reload_timer.timeout.connect(lambda: page.reload())
+    for _ in range(5):
+        s.record(OpResult(5, "Consultar información del sistema"))
+    app.processEvents()
+    assert calls == [] and page._reload_timer.isActive()   # agrupadas: una sola recarga al vencer el plazo

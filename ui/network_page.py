@@ -430,7 +430,7 @@ class PortLabTab(ConnectedSection):
         s, l = self.session.config.student, self.session.config.lab
         host = self.session.remote.computer_name or self.session.config.connection.host_name
         self.context.setText(
-            f"Estudiante: {s.full_name or '—'} ({s.student_id or '—'}) · Sesión: {self.session.session_id}<br>"
+            f"Operador: {s.full_name or '—'} ({s.student_id or '—'}) · Sesión: {self.session.session_id}<br>"
             f"Equipo: {host} ({self.session.config.connection.address or '—'}) · Rango autorizado: "
             f"{l.tcp_range_start}–{l.tcp_range_end}<br>Puerto de práctica: <b>{l.practice_port or '(sin definir)'}</b>"
             f" · Servicio autorizado: <b>{l.practice_service or '(sin definir)'}</b>")
@@ -439,7 +439,7 @@ class PortLabTab(ConnectedSection):
             self.step_labels[k].setText(f"{'✔' if done else '–'}  {label}")
             self.step_labels[k].setStyleSheet(f"color: {PALETTE['ok'] if done else PALETTE['muted']};")
         if self.cycle.ready:
-            self.banner.setText("✔ LABORATORIO LISTO para el siguiente estudiante")
+            self.banner.setText("✔ LABORATORIO LISTO para el siguiente uso")
             self.banner.setStyleSheet(f"background: {PALETTE['ok']}; color: white; font-weight: 600; "
                                       "padding: 10px; border-radius: 6px;")
         else:

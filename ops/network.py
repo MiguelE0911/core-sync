@@ -75,7 +75,7 @@ def connectivity(session: Session) -> OpResult:
                   params={"destino": c.address, "ecos_icmp": lab.ping_count, "puerto_tcp": c.port,
                           "espera_tcp_s": lab.tcp_timeout_s})
     if not c.address:
-        op.error = "Configura la IP o el nombre de BOSGAME en 'Conexión y estudiante'."
+        op.error = "Configura la IP o el nombre de BOSGAME en 'Conexión y operador'."
         return session.record(op)
     op.command = (f"[cliente] {netprobe.ICMP_METHOD}: {lab.ping_count} ecos a {c.address}\n"
                   f"[cliente] {netprobe.TCP_METHOD}: {c.address}:{c.port}")
@@ -150,7 +150,7 @@ def scan_ports(session: Session) -> OpResult:
     op = OpResult(12, "Examinar puertos TCP autorizados", destination=c.address,
                   params={"rango": f"{start}-{end}", "espera_s": lab.tcp_timeout_s, "metodo": netprobe.TCP_METHOD})
     if not c.address:
-        op.error = "Configura la IP o el nombre de BOSGAME en 'Conexión y estudiante'."
+        op.error = "Configura la IP o el nombre de BOSGAME en 'Conexión y operador'."
         return session.record(op)
     op.command = f"[cliente] {netprobe.TCP_METHOD} a {c.address}, puertos {start}-{end} (solo el rango autorizado)"
     probes = netprobe.scan_range(c.address, start, end, lab.tcp_timeout_s)

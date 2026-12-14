@@ -83,7 +83,7 @@ def main() -> None:
                     lab=LabConfig(base_path=str(DEMO / "Laboratorio"), tcp_range_start=8000, tcp_range_end=8010,
                                   practice_port=8005, practice_service="", services_to_query=["sshd", "Winmgmt", "Spooler"],
                                   tcp_timeout_s=0.5, ping_count=4),
-                    student=StudentConfig(full_name="Estudiante Demo", group="1A", student_id="EDemo"),
+                    student=StudentConfig(full_name="Operador Demo", group="1A", student_id="EDemo"),
                     local_dir=str(DEMO / "local"))
     s = Session(cfg)
     s.backend = SlowLocal()
